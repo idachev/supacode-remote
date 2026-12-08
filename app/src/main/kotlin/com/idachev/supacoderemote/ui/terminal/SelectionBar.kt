@@ -1,6 +1,8 @@
 package com.idachev.supacoderemote.ui.terminal
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -22,6 +24,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -54,6 +58,7 @@ fun SelectionBar(
     shape = RoundedCornerShape(16.dp),
     // Без сянка: под полупрозрачна лента тя би затъмнила текста, който трябва да се вижда.
     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = BAR_ALPHA),
+    border = BorderStroke(OUTLINE_WIDTH, OutlineColor),
     modifier = modifier.testTag("selection-bar"),
   ) {
     Column(
@@ -107,6 +112,7 @@ private fun SelectionStepButton(symbol: String, description: String, tag: String
     contentAlignment = Alignment.Center,
     modifier = Modifier
       .size(width = 56.dp, height = 44.dp)
+      .floatingOutline(RoundedCornerShape(12.dp))
       .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = BUTTON_ALPHA), RoundedCornerShape(12.dp))
       .testTag(tag)
       .repeatPressCounted(description, onFire),
@@ -158,6 +164,15 @@ private fun Modifier.repeatPressCounted(description: String?, onFire: (fireIndex
 
 private const val REPEAT_FIRST_MS = 400L
 private const val REPEAT_MS = 150L
+
+/**
+ * Тъмен контур за полупрозрачните бутони върху терминала: върху светъл текст те иначе бледнеят
+ * и се губят, а върху тъмния фон контурът не пречи. Слага се преди `alpha`, за да е плътен.
+ */
+fun Modifier.floatingOutline(shape: Shape): Modifier = border(OUTLINE_WIDTH, OutlineColor, shape)
+
+private val OUTLINE_WIDTH = 1.5.dp
+private val OutlineColor = Color.Black.copy(alpha = 0.6f)
 
 /** Колко се вижда фонът на лентата и бутоните: под тях остава видимо маркираното. */
 private const val BAR_ALPHA = 0.45f

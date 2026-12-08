@@ -219,6 +219,8 @@ private fun ProgramKeys(vm: TerminalViewModel, ctrlSticky: Boolean) {
   KeyButton("^C") { vm.sendKey(TerminalKeys.CTRL_C) }
   KeyButton("^D") { vm.sendKey(TerminalKeys.CTRL_D) }
   KeyButton("^L") { vm.sendKey(TerminalKeys.CTRL_L) }
+  KeyButton("^X") { vm.sendKey(TerminalKeys.CTRL_X) }
+  KeyButton("^K") { vm.sendKey(TerminalKeys.CTRL_K) }
   KeyButton("↑") { vm.sendKey(TerminalKeys.UP) }
   KeyButton("↓") { vm.sendKey(TerminalKeys.DOWN) }
   KeyButton("←") { vm.sendKey(TerminalKeys.LEFT) }

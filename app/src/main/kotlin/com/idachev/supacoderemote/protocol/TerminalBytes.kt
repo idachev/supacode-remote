@@ -28,6 +28,12 @@ object TerminalKeys {
 
   /** Прерисува екрана; агентите го искат веднага след `^D`. */
   const val CTRL_L = "\u000c"
+
+  /** Claude Code: Ctrl+X и после Tab дава фокус на блок на mod (напр. „Heads up“), за да се скролне. */
+  const val CTRL_X = "\u0018"
+
+  /** В shell трие до края на реда; в Claude Code — до края на prompt-а. */
+  const val CTRL_K = "\u000b"
   const val UP = "\u001b[A"
   const val DOWN = "\u001b[B"
   const val RIGHT = "\u001b[C"

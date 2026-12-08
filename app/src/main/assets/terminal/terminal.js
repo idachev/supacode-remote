@@ -678,15 +678,15 @@
   // каквото и да е deltaY, а програмата (Claude Code) брои report-ите като редове.
   function wheel(dir, lines) {
     var screen = screenElement();
-    var rect = screen.getBoundingClientRect();
+    var point = wheelPoint(screen.getBoundingClientRect());
     wheeling = true;
     try {
       for (var i = 0; i < lines; i++) {
         screen.dispatchEvent(new WheelEvent('wheel', {
           deltaY: dir,
           deltaMode: WheelEvent.DOM_DELTA_LINE,
-          clientX: rect.left + rect.width / 2,
-          clientY: rect.top + rect.height / 2,
+          clientX: point.x,
+          clientY: point.y,
           bubbles: true,
           cancelable: true,
         }));
@@ -694,6 +694,20 @@
     } finally {
       wheeling = false;
     }
+  }
+
+  /**
+   * Откъде е „мишката“ на скрола. Claude Code скролва частта под нея (напр. блока „Heads up“
+   * над prompt-а), затова при плъзгане отвъд ръба тя е там, където пръстът е почнал жеста —
+   * пръстът може да излезе от малкия блок, докато се плъзга. Без пръст върху терминала (▲ ▼,
+   * „Най-долу“) — средата на екрана.
+   */
+  function wheelPoint(rect) {
+    if (!touch) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    return {
+      x: Math.min(Math.max(touch.startX, rect.left), rect.right - 1),
+      y: Math.min(Math.max(touch.startY, rect.top), rect.bottom - 1),
+    };
   }
 
   term.onData(function (data) {

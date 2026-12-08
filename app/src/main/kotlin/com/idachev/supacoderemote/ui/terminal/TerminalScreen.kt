@@ -317,6 +317,7 @@ private fun RepeatKeyButton(label: String, description: String, tag: String, onF
     contentAlignment = Alignment.Center,
     modifier = Modifier
       .size(52.dp)
+      .floatingOutline(CircleShape)
       .alpha(FloatingButtonAlpha)
       .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), CircleShape)
       .testTag(tag)
@@ -342,6 +343,7 @@ private fun FloatingBarButton(
     contentAlignment = Alignment.Center,
     modifier = modifier
       .size(52.dp)
+      .floatingOutline(CircleShape)
       .alpha(if (active) 1f else FloatingButtonAlpha)
       .clip(CircleShape)
       .background(if (active) colors.primary else colors.surfaceVariant.copy(alpha = 0.55f))
