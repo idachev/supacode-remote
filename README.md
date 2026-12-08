@@ -49,7 +49,7 @@ in the fork.
   error), wakes a tab that was hidden on the Mac, and sends Ctrl+L to the terminal so a TUI
   redraws. A new tab opened from the client starts at the client's grid.
 - **Input bar and key row**: type a line and send it with Enter, or use the keys Esc, Tab,
-  sticky Ctrl, ^C, ^D, arrows, PgUp, PgDn, Home, End, Enter, `!` and `/`. PgUp/PgDn go to the
+  sticky Ctrl, ^C, ^D, ^L, ^X, ^K, arrows, PgUp, PgDn, Home, End, Enter, `!` and `/`. PgUp/PgDn go to the
   program (Claude Code scrolls its own history with them); separate buttons scroll the phone's
   own scrollback.
 - **Live keys**: a mode where every key from the phone keyboard goes to the terminal at once,

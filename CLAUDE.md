@@ -161,7 +161,8 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   всяка част носи пълния адрес в OSC 8 (`supa.tap` → `SupaBridge.tapUrl`). `linkHandler` на
   xterm.js е празен, за да не излиза `confirm()`.
 - Бутоните за маркираното (лентата за маркиране) са в Compose над WebView-то, не в
-  страницата. Диапазонът се мести в `TerminalSelection`
+  страницата. ◀ ▶ местят с 1 клетка, а след ~2 s задържане с 10 (`SelectionStep`). Копираното
+  (тук и в уеб) отива в clipboard-а без празното в началото и края. Диапазонът се мести в `TerminalSelection`
   (Kotlin, с JVM тестове); страницата само показва дадения диапазон (`supa.selectRange`) и
   докладва новия след дълго натискане (`SupaBridge.selection`).
 - „Пауза“: докато има маркирано, `out` се пази в `OutputPause` (Kotlin), не в страницата; вход,
