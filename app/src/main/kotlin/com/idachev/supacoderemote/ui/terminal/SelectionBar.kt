@@ -171,7 +171,7 @@ private const val REPEAT_MS = 150L
  */
 fun Modifier.floatingOutline(shape: Shape): Modifier = border(OUTLINE_WIDTH, OutlineColor, shape)
 
-private val OUTLINE_WIDTH = 1.5.dp
+private val OUTLINE_WIDTH = 2.5.dp
 private val OutlineColor = Color.Black.copy(alpha = 0.6f)
 
 /** Колко се вижда фонът на лентата и бутоните: под тях остава видимо маркираното. */

@@ -307,6 +307,9 @@ private fun BoxScope.FloatingButtons(state: TerminalUiState, vm: TerminalViewMod
  */
 private const val FloatingButtonAlpha = 0.6f
 
+/** Колко плътен е сивият фон на плаващия бутон: по-плътен е и по-светъл върху тъмния терминал. */
+private const val FloatingFillAlpha = 0.75f
+
 /**
  * Полупрозрачен кръгъл бутон за клавиш, който се повтаря, докато се държи: първо веднъж,
  * после след кратка пауза на всеки 150 ms ([repeatPress]).
@@ -319,7 +322,7 @@ private fun RepeatKeyButton(label: String, description: String, tag: String, onF
       .size(52.dp)
       .floatingOutline(CircleShape)
       .alpha(FloatingButtonAlpha)
-      .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), CircleShape)
+      .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = FloatingFillAlpha), CircleShape)
       .testTag(tag)
       .repeatPress(description = description, onFire = onFire),
   ) {
@@ -346,7 +349,7 @@ private fun FloatingBarButton(
       .floatingOutline(CircleShape)
       .alpha(if (active) 1f else FloatingButtonAlpha)
       .clip(CircleShape)
-      .background(if (active) colors.primary else colors.surfaceVariant.copy(alpha = 0.55f))
+      .background(if (active) colors.primary else colors.surfaceVariant.copy(alpha = FloatingFillAlpha))
       .clickable(onClickLabel = description, role = Role.Button, onClick = onClick)
       .testTag(tag),
   ) {
