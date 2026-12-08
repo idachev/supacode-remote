@@ -370,10 +370,13 @@ private fun PauseChip(bytes: Long, modifier: Modifier = Modifier) {
   }
 }
 
-/** В системния clipboard. От Android 13 системата сама показва, че е копирано. */
+/**
+ * В системния clipboard, без празното в началото и края: маркирането в терминала лесно хваща
+ * празни клетки и редове около текста. От Android 13 системата сама показва, че е копирано.
+ */
 private fun copyToClipboard(context: Context, text: String, notices: Notices) {
   val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-  clipboard.setPrimaryClip(ClipData.newPlainText("terminal", text))
+  clipboard.setPrimaryClip(ClipData.newPlainText("terminal", text.trim()))
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) notices.show("Копирано")
 }
 

@@ -56,7 +56,8 @@ fun CopyTextDialog(text: String, onDismiss: () -> Unit) {
           )
           Button(
             onClick = {
-              clipboard.setText(AnnotatedString(text))
+              // Без празното в началото и края, както при копиране от маркираното в терминала.
+              clipboard.setText(AnnotatedString(text.trim()))
               notices.show("Копирано")
               onDismiss()
             },

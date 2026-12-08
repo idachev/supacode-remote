@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.idachev.supacoderemote.terminal.SelectionStep
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -36,8 +38,9 @@ import kotlinx.coroutines.launch
 /**
  * Лентата за маркиране: стои в Compose над WebView-то, а не в страницата, затова е с един
  * и същ размер при всеки pinch zoom. ◀ ▶ местят началото или края с една клетка (задържане
- * повтаря), така че маркираното се нагласява точно и без zoom. „Копирай“ взема точно
- * показаното.
+ * повтаря, а след около 2 s — по 10 знака, [SelectionStep]), така че маркираното се
+ * нагласява точно и без zoom. „Копирай“ взема точно показаното. Лентата и бутоните са
+ * полупрозрачни, за да се вижда маркираното под тях.
  */
 @Composable
 fun SelectionBar(
@@ -49,9 +52,8 @@ fun SelectionBar(
 ) {
   Surface(
     shape = RoundedCornerShape(16.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    tonalElevation = 3.dp,
-    shadowElevation = 6.dp,
+    // Без сянка: под полупрозрачна лента тя би затъмнила текста, който трябва да се вижда.
+    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = BAR_ALPHA),
     modifier = modifier.testTag("selection-bar"),
   ) {
     Column(
@@ -75,7 +77,13 @@ fun SelectionBar(
       }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = onCancel, modifier = Modifier.testTag("sel-cancel")) { Text("Отказ") }
-        Button(onClick = onCopy, modifier = Modifier.testTag("sel-copy")) { Text("Копирай") }
+        Button(
+          onClick = onCopy,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = BUTTON_ALPHA),
+          ),
+          modifier = Modifier.testTag("sel-copy"),
+        ) { Text("Копирай") }
       }
     }
   }
@@ -87,21 +95,21 @@ private fun SelectionEnd(label: String, what: String, tag: String, onMove: (Int)
   Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-      SelectionStepButton("◀", "Премести $what с един знак наляво", "$tag-left") { onMove(-1) }
-      SelectionStepButton("▶", "Премести $what с един знак надясно", "$tag-right") { onMove(1) }
+      SelectionStepButton("◀", "Премести $what наляво", "$tag-left") { fireIndex -> onMove(-SelectionStep.of(fireIndex)) }
+      SelectionStepButton("▶", "Премести $what надясно", "$tag-right") { fireIndex -> onMove(SelectionStep.of(fireIndex)) }
     }
   }
 }
 
 @Composable
-private fun SelectionStepButton(symbol: String, description: String, tag: String, onFire: () -> Unit) {
+private fun SelectionStepButton(symbol: String, description: String, tag: String, onFire: (fireIndex: Int) -> Unit) {
   Box(
     contentAlignment = Alignment.Center,
     modifier = Modifier
       .size(width = 56.dp, height = 44.dp)
-      .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp))
+      .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = BUTTON_ALPHA), RoundedCornerShape(12.dp))
       .testTag(tag)
-      .repeatPress(description, onFire),
+      .repeatPressCounted(description, onFire),
   ) {
     Text(symbol, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
   }
@@ -112,23 +120,32 @@ private fun SelectionStepButton(symbol: String, description: String, tag: String
  * [REPEAT_FIRST_MS] на всеки [REPEAT_MS]. За TalkBack е обикновен бутон с [description].
  */
 @Composable
-fun Modifier.repeatPress(description: String?, onFire: () -> Unit): Modifier {
+fun Modifier.repeatPress(description: String?, onFire: () -> Unit): Modifier =
+  repeatPressCounted(description) { onFire() }
+
+/**
+ * Като [repeatPress], но [onFire] получава поредния номер в задържането: 0 за самото натискане
+ * (и за TalkBack), после 1, 2 … за повторенията. Така бутонът може да ускори при дълго задържане.
+ */
+@Composable
+private fun Modifier.repeatPressCounted(description: String?, onFire: (fireIndex: Int) -> Unit): Modifier {
   val currentOnFire by rememberUpdatedState(onFire)
   return this
     .semantics {
       role = Role.Button
       if (description != null) contentDescription = description
-      onClick { currentOnFire(); true }
+      onClick { currentOnFire(0); true }
     }
     .pointerInput(Unit) {
       coroutineScope {
         awaitEachGesture {
           awaitFirstDown()
-          currentOnFire()
+          currentOnFire(0)
           val repeat = launch {
             delay(REPEAT_FIRST_MS)
+            var fireIndex = 1
             while (true) {
-              currentOnFire()
+              currentOnFire(fireIndex++)
               delay(REPEAT_MS)
             }
           }
@@ -141,3 +158,7 @@ fun Modifier.repeatPress(description: String?, onFire: () -> Unit): Modifier {
 
 private const val REPEAT_FIRST_MS = 400L
 private const val REPEAT_MS = 150L
+
+/** Колко се вижда фонът на лентата и бутоните: под тях остава видимо маркираното. */
+private const val BAR_ALPHA = 0.45f
+private const val BUTTON_ALPHA = 0.7f
