@@ -34,6 +34,12 @@ object TerminalKeys {
 
   /** В shell трие до края на реда; в Claude Code — до края на prompt-а. */
   const val CTRL_K = "\u000b"
+
+  /** В bash трие до началото на реда, в zsh — целия ред. */
+  const val CTRL_U = "\u0015"
+
+  /** Трие една дума назад от курсора. */
+  const val CTRL_W = "\u0017"
   const val UP = "\u001b[A"
   const val DOWN = "\u001b[B"
   const val RIGHT = "\u001b[C"

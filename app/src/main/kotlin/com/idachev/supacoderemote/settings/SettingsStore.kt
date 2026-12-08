@@ -59,6 +59,11 @@ interface SettingsStore : HostSelection {
   val textSize: StateFlow<Int>
 
   fun setTextSize(value: Int)
+
+  /** Вторият ред с по-рядките клавиши („⋯“) е отворен; помни се между пусканията. */
+  val moreKeys: StateFlow<Boolean>
+
+  fun setMoreKeys(value: Boolean)
 }
 
 /**
@@ -114,6 +119,14 @@ class KeystoreSettingsStore(context: Context) : SettingsStore {
     val size = TextSize.sanitize(value)
     prefs.edit().putInt(KEY_TEXT_SIZE, size).apply()
     _textSize.value = size
+  }
+
+  private val _moreKeys = MutableStateFlow(prefs.getBoolean(KEY_MORE_KEYS, false))
+  override val moreKeys: StateFlow<Boolean> = _moreKeys.asStateFlow()
+
+  override fun setMoreKeys(value: Boolean) {
+    prefs.edit().putBoolean(KEY_MORE_KEYS, value).apply()
+    _moreKeys.value = value
   }
 
   private val _selectedHostId = MutableStateFlow(prefs.getString(KEY_SELECTED_HOST, null))
@@ -181,6 +194,7 @@ class KeystoreSettingsStore(context: Context) : SettingsStore {
     const val KEY_NOTIFY = "notify_awaiting"
     const val KEY_OVERSCROLL = "overscroll_to_program"
     const val KEY_TEXT_SIZE = "terminal_text_size"
+    const val KEY_MORE_KEYS = "terminal_more_keys"
     const val KEY_SELECTED_HOST = "selected_host_id"
     const val KEYSTORE = "AndroidKeyStore"
     const val ALIAS = "relay_settings_key"

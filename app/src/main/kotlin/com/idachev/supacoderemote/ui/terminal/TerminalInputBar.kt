@@ -54,6 +54,8 @@ import com.idachev.supacoderemote.protocol.TerminalKeys
 import com.idachev.supacoderemote.terminal.LiveKeys
 import com.idachev.supacoderemote.terminal.TerminalViewModel
 import com.idachev.supacoderemote.terminal.TextDiff
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.idachev.supacoderemote.ui.LocalAppContainer
 
 /** Полето за писане под терминала: предложенията, редът с клавиши и полето за ред или „Живи клавиши“. */
 @Composable
@@ -170,7 +172,11 @@ private fun SuggestionsRow(suggestions: List<String>, onPick: (String) -> Unit, 
   }
 }
 
-/** Редът с клавиши: прибиране, „Живи клавиши“, „Предложи“ и клавишите към програмата и историята. */
+/**
+ * Редовете с клавиши. Основният държи честите клавиши; „⋯“ показва втори ред с по-рядките, за да
+ * е основният къс. Втори ред, а не падащо меню: менюто се затваря след всеки тап, а ^W или
+ * „История ↑“ се натискат по много пъти и се задържат.
+ */
 @Composable
 private fun KeyRow(
   vm: TerminalViewModel,
@@ -179,57 +185,76 @@ private fun KeyRow(
   suggesting: Boolean,
   onCollapse: () -> Unit,
 ) {
-  Row(
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
-    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("key-row"),
-  ) {
-    // Прибирането е тук, а не плаващо над терминала: в ниско място бутонът би покрил ▲ ▼.
-    FilledTonalIconButton(
-      onClick = onCollapse,
-      modifier = Modifier.size(36.dp).testTag("input-collapse"),
-    ) {
-      Icon(TerminalIcons.KeyboardHide, contentDescription = "Скрий полето за писане")
+  val settings = LocalAppContainer.current.settingsStore
+  val moreKeys by settings.moreKeys.collectAsStateWithLifecycle()
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    KeyRowLine(tag = "key-row") {
+      MainKeys(vm, ctrlSticky, onCollapse)
+      KeyButton("⋯", highlighted = moreKeys, tag = "more-keys") { settings.setMoreKeys(!moreKeys) }
+      FilterChip(
+        selected = liveKeys,
+        onClick = { vm.setLiveKeys(!liveKeys) },
+        label = { Text("Живи клавиши") },
+        modifier = Modifier.height(36.dp).testTag("live-keys"),
+      )
+      // В реда с клавиши, а не под „Прати“: там собственикът го натискаше вместо „Прати“.
+      SuggestButton(suggesting, onClick = vm::suggest)
     }
-    FilterChip(
-      selected = liveKeys,
-      onClick = { vm.setLiveKeys(!liveKeys) },
-      label = { Text("Живи клавиши") },
-      modifier = Modifier.height(36.dp).testTag("live-keys"),
-    )
-    // В реда с клавиши, а не под „Прати“: там собственикът го натискаше вместо „Прати“.
-    SuggestButton(suggesting, onClick = vm::suggest)
-    ProgramKeys(vm, ctrlSticky)
-    // Историята на телефона (xterm.js), за shell; PgUp, PgDn, Home и End преди нея са за програмата.
-    // Повтарят, докато се държат, както ▲ ▼: историята се превърта с много страници.
-    RepeatKeyChip("История ↑", tag = "history-up") { vm.scrollHistory(-1) }
-    RepeatKeyChip("История ↓", tag = "history-down") { vm.scrollHistory(1) }
-    KeyButton("Долу", tag = "history-bottom") { vm.scrollToBottom() }
-    KeyButton("⏎") { vm.sendKey(TerminalKeys.ENTER) }
-    KeyButton("!") { vm.sendKey("!") }
-    KeyButton("/") { vm.sendKey("/") }
+    if (moreKeys) KeyRowLine(tag = "more-key-row") { MoreKeys(vm) }
   }
 }
 
-/** Клавишите към програмата от Esc до End; всеки праща байтовете си веднага. */
+/** Един ред с клавиши; превърта се настрани, ако не влиза в екрана. */
 @Composable
-private fun ProgramKeys(vm: TerminalViewModel, ctrlSticky: Boolean) {
+private fun KeyRowLine(tag: String, content: @Composable () -> Unit) {
+  Row(
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag(tag),
+  ) { content() }
+}
+
+/** Честите клавиши: прибиране, Esc, Tab, Ctrl, ^C, ^L, стрелките и Enter. */
+@Composable
+private fun MainKeys(vm: TerminalViewModel, ctrlSticky: Boolean, onCollapse: () -> Unit) {
+  // Прибирането е тук, а не плаващо над терминала: в ниско място бутонът би покрил ▲ ▼.
+  FilledTonalIconButton(onClick = onCollapse, modifier = Modifier.size(36.dp).testTag("input-collapse")) {
+    Icon(TerminalIcons.KeyboardHide, contentDescription = "Скрий полето за писане")
+  }
   KeyButton("Esc") { vm.sendKey(TerminalKeys.ESC) }
   KeyButton("Tab") { vm.sendKey(TerminalKeys.TAB) }
   KeyButton("Ctrl", highlighted = ctrlSticky) { vm.toggleCtrl() }
   KeyButton("^C") { vm.sendKey(TerminalKeys.CTRL_C) }
-  KeyButton("^D") { vm.sendKey(TerminalKeys.CTRL_D) }
   KeyButton("^L") { vm.sendKey(TerminalKeys.CTRL_L) }
-  KeyButton("^X") { vm.sendKey(TerminalKeys.CTRL_X) }
-  KeyButton("^K") { vm.sendKey(TerminalKeys.CTRL_K) }
-  KeyButton("Изчисти", tag = "clear-terminal") { vm.clearTerminal() }
   KeyButton("↑") { vm.sendKey(TerminalKeys.UP) }
   KeyButton("↓") { vm.sendKey(TerminalKeys.DOWN) }
   KeyButton("←") { vm.sendKey(TerminalKeys.LEFT) }
   KeyButton("→") { vm.sendKey(TerminalKeys.RIGHT) }
+  KeyButton("⏎") { vm.sendKey(TerminalKeys.ENTER) }
+}
+
+/**
+ * По-рядките клавиши, по групи: триене в реда, екран, Claude Code, страници към програмата,
+ * историята на телефона, знаци. ^D е последен: в празен shell той затваря таба.
+ */
+@Composable
+private fun MoreKeys(vm: TerminalViewModel) {
+  KeyButton("^U") { vm.sendKey(TerminalKeys.CTRL_U) }
+  KeyButton("^W") { vm.sendKey(TerminalKeys.CTRL_W) }
+  KeyButton("^K") { vm.sendKey(TerminalKeys.CTRL_K) }
+  KeyButton("Изчисти", tag = "clear-terminal") { vm.clearTerminal() }
+  KeyButton("^X") { vm.sendKey(TerminalKeys.CTRL_X) }
   KeyButton("PgUp") { vm.sendKey(TerminalKeys.PAGE_UP) }
   KeyButton("PgDn") { vm.sendKey(TerminalKeys.PAGE_DOWN) }
   KeyButton("Home") { vm.sendKey(TerminalKeys.HOME) }
   KeyButton("End") { vm.sendKey(TerminalKeys.END) }
+  // Историята на телефона (xterm.js), за shell; PgUp, PgDn, Home и End преди нея са за програмата.
+  // Повтарят, докато се държат, както ▲ ▼: историята се превърта с много страници.
+  RepeatKeyChip("История ↑", tag = "history-up") { vm.scrollHistory(-1) }
+  RepeatKeyChip("История ↓", tag = "history-down") { vm.scrollHistory(1) }
+  KeyButton("Долу", tag = "history-bottom") { vm.scrollToBottom() }
+  KeyButton("!") { vm.sendKey("!") }
+  KeyButton("/") { vm.sendKey("/") }
+  KeyButton("^D") { vm.sendKey(TerminalKeys.CTRL_D) }
 }
 
 /** „Предложи“: предложенията само пълнят полето за ред, нищо не се праща само. */

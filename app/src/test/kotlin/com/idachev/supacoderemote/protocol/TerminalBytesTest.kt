@@ -56,4 +56,12 @@ class TerminalBytesTest {
     assertEquals("\u000b", TerminalKeys.CTRL_K)
     assertEquals(TerminalKeys.control('k'), TerminalKeys.CTRL_K)
   }
+
+  @Test
+  fun `бутоните ^U и ^W пращат същите байтове като Ctrl и U и Ctrl и W`() {
+    assertEquals("\u0015", TerminalKeys.CTRL_U)
+    assertEquals(TerminalKeys.control('u'), TerminalKeys.CTRL_U)
+    assertEquals("\u0017", TerminalKeys.CTRL_W)
+    assertEquals(TerminalKeys.control('w'), TerminalKeys.CTRL_W)
+  }
 }
