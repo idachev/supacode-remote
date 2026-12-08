@@ -221,6 +221,7 @@ private fun ProgramKeys(vm: TerminalViewModel, ctrlSticky: Boolean) {
   KeyButton("^L") { vm.sendKey(TerminalKeys.CTRL_L) }
   KeyButton("^X") { vm.sendKey(TerminalKeys.CTRL_X) }
   KeyButton("^K") { vm.sendKey(TerminalKeys.CTRL_K) }
+  KeyButton("Изчисти", tag = "clear-terminal") { vm.clearTerminal() }
   KeyButton("↑") { vm.sendKey(TerminalKeys.UP) }
   KeyButton("↓") { vm.sendKey(TerminalKeys.DOWN) }
   KeyButton("←") { vm.sendKey(TerminalKeys.LEFT) }

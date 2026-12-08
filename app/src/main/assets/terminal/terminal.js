@@ -1,6 +1,6 @@
 // Мостът между xterm.js и приложението.
 //
-// Kotlin вика supa.init / write / resize / resizeFailed / reportGrid / scrollPages / scrollToBottom / wheel / copyText;
+// Kotlin вика supa.init / write / resize / resizeFailed / reportGrid / scrollPages / scrollToBottom / clearHistory / wheel / copyText;
 // selectStart / selectMove / selectEnd (от дългото натискане в Android), selectRange /
 // copySelection / clearSelection (от лентата за маркиране), tap (тап за линковете); страницата вика
 // SupaBridge.ready(), text(), copy(), selection(), selectionGone(), overscroll(), input(),
@@ -257,6 +257,11 @@
     scrollToBottom: function () {
       releasePan();
       term.scrollToBottom();
+    },
+    /** „Изчисти“: историята на телефона без реда с курсора; чистия екран дава Ctrl+L от Kotlin. */
+    clearHistory: function () {
+      releasePan();
+      term.clear();
     },
     /** „Размер по този екран“ (виж measuredGrid). Отговорът е SupaBridge.grid(cols, rows). */
     measureGrid: function (height) {

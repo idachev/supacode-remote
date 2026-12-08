@@ -21,6 +21,9 @@ sealed interface TerminalCommand {
   /** Обратно до живия край на терминала. */
   data object ScrollToBottom : TerminalCommand
 
+  /** Трие историята на телефона (xterm.js) и оставя само реда с курсора; Mac-ът не се пипа. */
+  data object ClearHistory : TerminalCommand
+
   /**
    * Скрол като от колелото / trackpad-а: страницата праща WheelEvent на xterm.js и той прави
    * каквото прави за истинско колело — mouse report, ако програмата следи мишката, стрелки

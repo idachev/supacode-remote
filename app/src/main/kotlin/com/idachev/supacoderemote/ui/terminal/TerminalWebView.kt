@@ -444,6 +444,7 @@ private fun TerminalCommand.toJs(): String = when (this) {
   TerminalCommand.ResizeFailed -> "supa.resizeFailed()"
   is TerminalCommand.ScrollPages -> "supa.scrollPages($pages)"
   TerminalCommand.ScrollToBottom -> "supa.scrollToBottom()"
+  TerminalCommand.ClearHistory -> "supa.clearHistory()"
   is TerminalCommand.Wheel -> "supa.wheel(${if (up) -1 else 1},$lines,$programOnly)"
   TerminalCommand.ReportScreen -> "supa.reportScreen()"
   TerminalCommand.RequestText -> "supa.copyText()"

@@ -222,6 +222,19 @@ class TerminalViewModelTest {
   }
 
   @Test
+  fun `Изчисти трие историята на телефона и праща Ctrl+L към програмата`() = runTest(dispatcher) {
+    link.hostSession.value = 1
+    runCurrent()
+    vm.onWebReady()
+    emit(Attached(1, "c1", 120, 40))
+    val commands = collectCommands()
+    vm.clearTerminal()
+    runCurrent()
+    assertTrue(TerminalCommand.ClearHistory in commands)
+    assertEquals(listOf("\u000c"), inputs())
+  }
+
+  @Test
   fun `Enter след текста от полето тръгва отделно и по-късно`() = runTest(dispatcher) {
     link.hostSession.value = 1
     runCurrent()
