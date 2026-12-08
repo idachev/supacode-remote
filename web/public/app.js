@@ -364,9 +364,10 @@ function copyAll() {
   return copyText(currentTerminal().allText());
 }
 
+/** Без празното в началото и края: копираното от терминала често хваща празни клетки и редове. */
 async function copyText(text) {
   try {
-    await navigator.clipboard.writeText(text);
+    await navigator.clipboard.writeText(text.trim());
     toast('Копирано');
   } catch {
     toast('Не мога да пиша в clipboard-а');

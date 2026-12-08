@@ -12,6 +12,7 @@
 
 import { clipboardText } from './osc52.js';
 import { findUrls, isWebUrl, wrappedLine } from './terminal-links.js';
+import { moveSelection, selectionKey, selectionStep } from './selection-keys.js';
 
 const MIN_FONT = 6;
 const MAX_FONT = 22;
@@ -82,6 +83,9 @@ function binaryToB64(data) {
 }
 
 export class TerminalView {
+  /** Кога е натиснат задържаният Shift+стрелка: от него зависи крачката. */
+  #holdStart = null;
+
   constructor(container, area, { onInput, onClipboard }) {
     this.container = container;
     this.area = area;
@@ -124,13 +128,23 @@ export class TerminalView {
     this.term.attachCustomKeyEventHandler((e) => this.#onKey(e));
   }
 
-  /** OSC 52: копираното в програмата отива в clipboard-а на лаптопа; `true` — без отговор към PTY-то. */
+  /**
+   * OSC 52: копираното в програмата отива в clipboard-а на лаптопа; `true` — без отговор към PTY-то.
+   * ⌘C върху маркираното минава без празното в началото и края: хваща се преди xterm.js (capture),
+   * който иначе слага маркираното както е, с празните клетки и редове около него.
+   */
   #wireClipboard() {
     this.term.parser.registerOscHandler(52, (data) => {
       const text = clipboardText(data);
       if (text) this.onClipboard(text);
       return true;
     });
+    this.container.addEventListener('copy', (e) => {
+      if (!this.term.hasSelection()) return;
+      e.clipboardData.setData('text/plain', this.term.getSelection().trim());
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
   }
 
   /**
@@ -193,11 +207,35 @@ export class TerminalView {
   #onKey(e) {
     if (e.metaKey) return false;
     if (e.type !== 'keydown') return true;
+    if (this.#moveSelection(e)) return false;
     const bytes = ghosttyKey(e);
     if (bytes == null) return true;
     e.preventDefault();
     this.onInput(encodeText(bytes));
     return false;
+  }
+
+  /**
+   * Shift+← / Shift+→ (с Option — началото) местят маркираното вместо да стигнат до PTY-то; без
+   * маркирано клавишът си отива към програмата. Задържан над 2 s, мести по 10 знака.
+   */
+  #moveSelection(e) {
+    const key = this.term.hasSelection() ? selectionKey(e) : null;
+    if (!key) return false;
+    e.preventDefault();
+    if (!e.repeat || this.#holdStart == null) this.#holdStart = e.timeStamp;
+    const step = key.sign * selectionStep(e.timeStamp - this.#holdStart);
+    const next = moveSelection(this.#selectionRange(), key.end, step);
+    const cols = this.term.cols;
+    this.term.select(next.start % cols, Math.floor(next.start / cols), next.end - next.start);
+    return true;
+  }
+
+  /** Маркираното в клетки, броени ред по ред; краят е изключен, както го дава xterm.js. */
+  #selectionRange() {
+    const { start, end } = this.term.getSelectionPosition();
+    const cols = this.term.cols;
+    return { start: start.y * cols + start.x, end: end.y * cols + end.x, cols, rows: this.term.buffer.active.length };
   }
 
   /**

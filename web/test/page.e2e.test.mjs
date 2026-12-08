@@ -233,6 +233,34 @@ test('OSC 52 от програмата копира в clipboard-а на бра�
   assert.ok(!/1b5d3532/.test(mock.log().slice(from)), 'отговор с OSC 52 към PTY-то');
 });
 
+test('Shift+стрелки местят маркираното, а копираното е без празното в началото и края (МК1, МК2)', async (t) => {
+  if (!browser) return t.skip('няма Google Chrome');
+  await typeInTerminal("clear; printf '<%s>\\n' '  key-42  '");
+  await waitFor(async () => (await screenText()).includes('<  key-42  >'), 'редът');
+  const word = await pointOf('<  key-42', 4);
+  await page.mouse.dblclick(word.x, word.y);
+  const copied = async () => {
+    await page.evaluate(() => document.execCommand('copy'));
+    return page.evaluate(() => navigator.clipboard.readText());
+  };
+  assert.equal(await copied(), 'key-42');
+  const from = mock.log().length;
+  await page.keyboard.press('Shift+Alt+ArrowLeft');
+  await page.keyboard.press('Shift+Alt+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Shift+ArrowRight');
+  // Маркирано е „  key-42  “: празното около него не влиза в clipboard-а.
+  assert.equal(await copied(), 'key-42');
+  await page.keyboard.press('Shift+ArrowRight');
+  assert.equal(await copied(), 'key-42  >');
+  await page.keyboard.press('Shift+Alt+ArrowRight');
+  await page.keyboard.press('Shift+Alt+ArrowRight');
+  await page.keyboard.press('Shift+Alt+ArrowRight');
+  assert.equal(await copied(), 'ey-42  >');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(inputsSince(from, 'content-claude'), [], 'Shift+стрелка с маркирано не стига до PTY-то');
+});
+
 /** Средата на знака `offset` от първото срещане на `needle` в показаните редове на терминала. */
 const pointOf = (needle, offset) => page.evaluate(({ needle, offset }) => {
   for (const row of document.querySelectorAll('.term-view:not([hidden]) .xterm-rows > div')) {
