@@ -4,17 +4,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
@@ -130,19 +137,43 @@ fun MainNavigation() {
       hostState = snackbar,
       // Горе, под лентата: долу е полето за писане на терминала.
       modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp),
-    )
+    ) { data -> SwipeableSnackbar(data) }
   }
 }
 
-/** [Notices] в snackbar-а: `showSnackbar` чака, докато съобщението изчезне, затова излизат едно след друго. */
+/**
+ * [Notices] в snackbar-а: `showSnackbar` чака, докато съобщението изчезне, затова излизат едно след
+ * друго. Срокът е наш, а не `Short` / `Long`: те са 4 s и 10 s, а настройките за достъпност на
+ * Android ги удължават още — съобщение като „Затворих таба …“ стоеше и пречеше.
+ */
 @Composable
 private fun ShowNotices(snackbar: SnackbarHostState) {
   val container = LocalAppContainer.current
   LaunchedEffect(Unit) {
-    // Дълъг текст (напр. `worktree_dirty` с файловете) стои по-дълго, за да се прочете.
-    container.notices.messages.collect {
-      snackbar.showSnackbar(it, duration = if (it.length > 80) SnackbarDuration.Long else SnackbarDuration.Short)
+    container.notices.messages.collect { message ->
+      // Прекъснат `showSnackbar` маха съобщението.
+      withTimeoutOrNull(noticeMillis(message)) {
+        snackbar.showSnackbar(message, duration = SnackbarDuration.Indefinite)
+      }
     }
+  }
+}
+
+/** Дълъг текст (напр. `worktree_dirty` с файловете) стои по-дълго, за да се прочете. */
+private fun noticeMillis(message: String): Long = if (message.length > LONG_NOTICE_CHARS) 6_000L else 2_500L
+
+private const val LONG_NOTICE_CHARS = 120
+
+/** Snackbar, който се маха с плъзгане настрани, без да чака срока. */
+@Composable
+private fun SwipeableSnackbar(data: SnackbarData) {
+  // Нов state за всяко съобщение: иначе следващото би тръгнало вече плъзнато.
+  key(data) {
+    val state = rememberSwipeToDismissBoxState()
+    LaunchedEffect(state.currentValue) {
+      if (state.currentValue != SwipeToDismissBoxValue.Settled) data.dismiss()
+    }
+    SwipeToDismissBox(state = state, backgroundContent = {}) { Snackbar(data) }
   }
 }
 

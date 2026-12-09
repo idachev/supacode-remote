@@ -108,6 +108,19 @@ internal fun InputBar(
     }
   }
 
+  // Изключени „Живи клавиши“: без фокус в полето клавиатурата остава вързана към махнатото
+  // невидимо поле и не пише никъде. Само при превключване, не при първото показване.
+  var wasLiveKeys by remember { mutableStateOf(liveKeys) }
+  LaunchedEffect(liveKeys) {
+    val switchedOff = wasLiveKeys && !liveKeys
+    wasLiveKeys = liveKeys
+    if (!switchedOff) return@LaunchedEffect
+    // Полето е добавено в този кадър; фокусът хваща едва след layout-а.
+    withFrameNanos { }
+    fieldFocus.requestFocus()
+    keyboard?.show()
+  }
+
   Column(
     verticalArrangement = Arrangement.spacedBy(4.dp),
     modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp),
