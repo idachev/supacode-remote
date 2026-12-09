@@ -3,7 +3,7 @@ package com.idachev.supacoderemote.ui.terminal
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.idachev.supacoderemote.ui.pathIcon
 
-/** Иконите на плаващите бутони върху терминала ([pathIcon]). */
+/** Иконите на плаващите бутони върху терминала и на реда с клавиши ([pathIcon]). */
 object TerminalIcons {
   /** „arrow_back“: горната лента е скрита, бутонът горе вляво напуска терминала като „Назад“. */
   val ArrowBack: ImageVector = pathIcon("ArrowBack", "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z")
@@ -24,6 +24,24 @@ object TerminalIcons {
       "M11,8h2v2h-2L11,8zM11,11h2v2h-2v-2zM8,8h2v2L8,10L8,8zM8,11h2v2L8,13v-2zM7,13L5,13v-2h2v2z" +
       "M7,10L5,10L5,8h2v2zM16,17L8,17v-2h8v2zM16,13h-2v-2h2v2zM16,10h-2L14,8h2v2zM19,13h-2v-2h2v2z" +
       "M19,10h-2L17,8h2v2z",
+  )
+
+  /**
+   * „bolt“: „Живи клавиши“ — всеки знак отива веднага. Мълния, а не клавиатура: клавиатурата вече
+   * е на бутоните за разпъване и прибиране на полето.
+   */
+  val LiveKeys: ImageVector = pathIcon(
+    "LiveKeys",
+    "M11,21h-1l1,-7H7.5c-0.58,0 -0.57,-0.32 -0.38,-0.66 0.19,-0.34 0.05,-0.08 0.07,-0.12" +
+      "C8.48,10.94 10.42,7.54 13,3h1l-1,7h3.5c0.49,0 0.56,0.33 0.47,0.51l-0.07,0.15C12.96,17.55 11,21 11,21z",
+  )
+
+  /** „auto_awesome“: „Предложи“ — предложенията идват от AI на Mac-а. */
+  val Suggest: ImageVector = pathIcon(
+    "Suggest",
+    "M19,9l1.25,-2.75L23,5l-2.75,-1.25L19,1l-1.25,2.75L15,5l2.75,1.25L19,9z" +
+      "M11.5,9.5L9,4 6.5,9.5 1,12l5.5,2.5L9,20l2.5,-5.5L17,12l-5.5,-2.5z" +
+      "M19,15l-1.25,2.75L15,19l2.75,1.25L19,23l1.25,-2.75L23,19l-2.75,-1.25L19,15z",
   )
 
   /** „keyboard_hide“: полето е разпънато, бутонът го прибира с клавиатурата. */

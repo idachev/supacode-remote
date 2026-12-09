@@ -20,10 +20,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -189,14 +190,8 @@ private fun KeyRow(
   val moreKeys by settings.moreKeys.collectAsStateWithLifecycle()
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     KeyRowLine(tag = "key-row") {
-      MainKeys(vm, ctrlSticky, onCollapse)
+      MainKeys(vm, ctrlSticky, liveKeys, onCollapse)
       KeyButton("⋯", highlighted = moreKeys, tag = "more-keys") { settings.setMoreKeys(!moreKeys) }
-      FilterChip(
-        selected = liveKeys,
-        onClick = { vm.setLiveKeys(!liveKeys) },
-        label = { Text("Живи клавиши") },
-        modifier = Modifier.height(36.dp).testTag("live-keys"),
-      )
       // В реда с клавиши, а не под „Прати“: там собственикът го натискаше вместо „Прати“.
       SuggestButton(suggesting, onClick = vm::suggest)
     }
@@ -213,31 +208,37 @@ private fun KeyRowLine(tag: String, content: @Composable () -> Unit) {
   ) { content() }
 }
 
-/** Честите клавиши: прибиране, Esc, Tab, Ctrl, ^C, ^L, стрелките и Enter. */
+/**
+ * Честите клавиши: прибиране, „Живи клавиши“, стрелките, Esc, Ctrl, ^C, ^L и Enter. Най-ползваните
+ * са най-вляво, за да се виждат и когато редът не влиза в екрана.
+ */
 @Composable
-private fun MainKeys(vm: TerminalViewModel, ctrlSticky: Boolean, onCollapse: () -> Unit) {
+private fun MainKeys(vm: TerminalViewModel, ctrlSticky: Boolean, liveKeys: Boolean, onCollapse: () -> Unit) {
   // Прибирането е тук, а не плаващо над терминала: в ниско място бутонът би покрил ▲ ▼.
   FilledTonalIconButton(onClick = onCollapse, modifier = Modifier.size(36.dp).testTag("input-collapse")) {
     Icon(TerminalIcons.KeyboardHide, contentDescription = "Скрий полето за писане")
   }
-  KeyButton("Esc") { vm.sendKey(TerminalKeys.ESC) }
-  KeyButton("Tab") { vm.sendKey(TerminalKeys.TAB) }
-  KeyButton("Ctrl", highlighted = ctrlSticky) { vm.toggleCtrl() }
-  KeyButton("^C") { vm.sendKey(TerminalKeys.CTRL_C) }
-  KeyButton("^L") { vm.sendKey(TerminalKeys.CTRL_L) }
+  KeyIconButton(TerminalIcons.LiveKeys, "Живи клавиши", highlighted = liveKeys, tag = "live-keys") {
+    vm.setLiveKeys(!liveKeys)
+  }
   KeyButton("↑") { vm.sendKey(TerminalKeys.UP) }
   KeyButton("↓") { vm.sendKey(TerminalKeys.DOWN) }
   KeyButton("←") { vm.sendKey(TerminalKeys.LEFT) }
   KeyButton("→") { vm.sendKey(TerminalKeys.RIGHT) }
+  KeyButton("Esc") { vm.sendKey(TerminalKeys.ESC) }
+  KeyButton("Ctrl", highlighted = ctrlSticky) { vm.toggleCtrl() }
+  KeyButton("^C") { vm.sendKey(TerminalKeys.CTRL_C) }
+  KeyButton("^L") { vm.sendKey(TerminalKeys.CTRL_L) }
   KeyButton("⏎") { vm.sendKey(TerminalKeys.ENTER) }
 }
 
 /**
- * По-рядките клавиши, по групи: триене в реда, екран, Claude Code, страници към програмата,
+ * По-рядките клавиши, по групи: Tab, триене в реда, екран, Claude Code, страници към програмата,
  * историята на телефона, знаци. ^D е последен: в празен shell той затваря таба.
  */
 @Composable
 private fun MoreKeys(vm: TerminalViewModel) {
+  KeyButton("Tab") { vm.sendKey(TerminalKeys.TAB) }
   KeyButton("^U") { vm.sendKey(TerminalKeys.CTRL_U) }
   KeyButton("^W") { vm.sendKey(TerminalKeys.CTRL_W) }
   KeyButton("^K") { vm.sendKey(TerminalKeys.CTRL_K) }
@@ -257,20 +258,21 @@ private fun MoreKeys(vm: TerminalViewModel) {
   KeyButton("^D") { vm.sendKey(TerminalKeys.CTRL_D) }
 }
 
-/** „Предложи“: предложенията само пълнят полето за ред, нищо не се праща само. */
+/**
+ * „Предложи“ с иконата за AI: предложенията само пълнят полето за ред, нищо не се праща само.
+ * Докато Mac-ът мисли, на мястото на иконата се върти индикатор.
+ */
 @Composable
 private fun SuggestButton(suggesting: Boolean, onClick: () -> Unit) {
-  OutlinedButton(
+  OutlinedIconButton(
     onClick = onClick,
     enabled = !suggesting,
-    contentPadding = PaddingValues(horizontal = 10.dp),
-    modifier = Modifier.height(36.dp).testTag("terminal-suggest"),
+    modifier = Modifier.size(36.dp).testTag("terminal-suggest"),
   ) {
     if (suggesting) {
-      CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-      Text(" Мисля…")
+      CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
     } else {
-      Text("Предложи")
+      Icon(TerminalIcons.Suggest, contentDescription = "Предложи")
     }
   }
 }
@@ -331,6 +333,28 @@ private fun KeyButton(label: String, highlighted: Boolean = false, tag: String =
     contentPadding = PaddingValues(horizontal = 10.dp),
     modifier = Modifier.height(36.dp).testTag(tag),
   ) { Text(label, fontFamily = FontFamily.Monospace) }
+}
+
+/** Клавиш с икона вместо надпис; [highlighted] е включеното състояние, както при Ctrl. */
+@Composable
+private fun KeyIconButton(
+  icon: ImageVector,
+  description: String,
+  highlighted: Boolean,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  val colors = if (highlighted) {
+    IconButtonDefaults.filledTonalIconButtonColors(
+      containerColor = MaterialTheme.colorScheme.primary,
+      contentColor = MaterialTheme.colorScheme.onPrimary,
+    )
+  } else {
+    IconButtonDefaults.filledTonalIconButtonColors()
+  }
+  FilledTonalIconButton(onClick = onClick, colors = colors, modifier = Modifier.size(36.dp).testTag(tag)) {
+    Icon(icon, contentDescription = description)
+  }
 }
 
 /**
