@@ -3,6 +3,7 @@ package com.idachev.supacoderemote.protocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -175,7 +176,6 @@ class ProtocolCodecTest {
       ErrorReply(2, "too many attached terminals", "attach_limit", "c9"),
       ProtocolCodec.decode("""{"t":"error","id":2,"code":"attach_limit","contentId":"c9","message":"too many attached terminals"}"""),
     )
-    assertNull(ProtocolCodec.decode("""{"t":"tab.close","id":6,"tabId":"t","worktreeId":"w"}"""))
     assertNull(ProtocolCodec.decode("""{"t":"pane.split","id":7,"worktreeId":"w","paneId":"p","tabId":"t","contentId":"c"}"""))
     assertNull(ProtocolCodec.decode("""{"t":"pane.close","id":8,"paneId":"p","worktreeId":"w"}"""))
   }
@@ -254,6 +254,28 @@ class ProtocolCodecTest {
     )
     // Без contentId отговорът е безполезен — пропуска се, вместо да отвори празен терминал.
     assertNull(ProtocolCodec.decode("""{"t":"tab.new","id":4,"worktreeId":"w1","tabId":"t9"}"""))
+  }
+
+  @Test
+  fun `tab close заявката и отговорът са точно като в протокола`() {
+    assertSameJson("""{"t":"tab.close","id":6,"tabId":"t9"}""", ProtocolCodec.encode(TabCloseRequest(6, "t9")))
+    assertEquals(
+      TabCloseReply(id = 6, tabId = "t9", worktreeId = "w1"),
+      ProtocolCodec.decode("""{"t":"tab.close","id":6,"tabId":"t9","worktreeId":"w1"}"""),
+    )
+    assertEquals(
+      ErrorReply(6, "no such tab", code = ErrorReply.TAB_INVALID),
+      ProtocolCodec.decode("""{"t":"error","id":6,"message":"no such tab","code":"tab_invalid"}"""),
+    )
+  }
+
+  @Test
+  fun `зает таб - busy от Mac-а, а при стар host working или агент`() {
+    assertTrue(Tab("t", "c", busy = true).isBusy)
+    assertFalse(Tab("t", "c", busy = false, working = true).isBusy)
+    assertFalse(Tab("t", "c").isBusy)
+    assertTrue(Tab("t", "c", working = true).isBusy)
+    assertTrue(Tab("t", "c", agents = listOf(AgentBadge("claude", "idle"))).isBusy)
   }
 
   @Test

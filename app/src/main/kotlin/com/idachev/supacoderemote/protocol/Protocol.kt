@@ -72,6 +72,14 @@ data class TabNewRequest(val id: Int, val worktreeId: String, val cols: Int? = n
   ClientMessage
 
 /**
+ * Затваря таба [tabId] на Mac-а, както ⌘W там (`tab.close` в `caps`). Mac-ът не пита: телефонът е
+ * питал. Отговорът е [TabCloseReply] или `error` със същото [id] (`tab_invalid`, `tab_failed`).
+ */
+@Serializable
+@SerialName("tab.close")
+data class TabCloseRequest(val id: Int, val tabId: String) : ClientMessage
+
+/**
  * Нов worktree в repository [repositoryId] с branch [name] (ЗД11), като бутона „+“ на repository-то в
  * Supacode. Името е задължително — host-ът отказва празно. [cols] и [rows] са размерът на първия
  * таб, по правилата на [TabNewRequest]; Mac-ът показва новия worktree и табът после взима неговия
@@ -158,6 +166,9 @@ object Caps {
 
   /** `attach` с `keep`: няколко живи терминала на една връзка. */
   const val ATTACH_KEEP = "attach.keep"
+
+  /** Съобщението `tab.close`: табът се затваря от телефона. */
+  const val TAB_CLOSE = "tab.close"
 }
 
 /** Отговорът на `watch` — потвърждение, че Mac-ът праща (или вече не праща) списъка сам. */
@@ -223,6 +234,10 @@ data class Suggestions(val id: Int? = null, val contentId: String, val suggestio
 data class TabNewReply(val id: Int? = null, val worktreeId: String = "", val tabId: String = "", val contentId: String) :
   ServerMessage
 
+/** Mac-ът е затворил таба; закачените към него получават `detached`. */
+@Serializable
+data class TabCloseReply(val id: Int? = null, val tabId: String = "", val worktreeId: String = "") : ServerMessage
+
 /**
  * Worktree-то е създадено. [tabId] и [contentId] са първият му таб, към който телефонът сам прави
  * `attach`; липсват заедно, когато табът не се е отворил — пак е успех, а таб се отваря с „Нов таб“.
@@ -277,6 +292,15 @@ data class ErrorReply(
 
     /** Връзката вече има 16 attach-а; Mac-ът не е сменил нищо, [contentId] е отказаният терминал. */
     const val ATTACH_LIMIT = "attach_limit"
+
+    /** Отказите на `tab.close`: всички започват така и ги показва `TabActions` на български. */
+    const val TAB_PREFIX = "tab_"
+
+    /** `tab.close` без `tabId` или с непознат таб. */
+    const val TAB_INVALID = "tab_invalid"
+
+    /** Табът още е в layout-а веднага след затварянето. */
+    const val TAB_FAILED = "tab_failed"
   }
 }
 
@@ -332,7 +356,10 @@ data class Tab(
    * Tab, КЛ13). `null` при стар host: тогава зает е таб, който е `working` или има агент.
    */
   val busy: Boolean? = null,
-)
+) {
+  /** Пита ли се преди затваряне по правилото на Mac-а; стар host без `busy` — по `working` и агентите. */
+  val isBusy: Boolean get() = busy ?: (working || agents.isNotEmpty())
+}
 
 /** Агент в таб. И двете полета са суровите стойности от Supacode (`claude`, `busy` …). */
 @Serializable

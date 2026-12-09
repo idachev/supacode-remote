@@ -26,7 +26,7 @@ object ProtocolCodec {
 
   /**
    * Връща `null` за `pong`, за непознат тип и за счупен JSON: нищо от relay-а не бива
-   * да спира връзката. Типът се чете ръчно, защото `list`, `watch`, `suggest` и `tab.new` имат едно
+   * да спира връзката. Типът се чете ръчно, защото `list`, `watch`, `suggest`, `tab.new` и `tab.close` имат едно
    * и също `t` в двете посоки. Пропуснат елемент на масив (`list`, `hello`, `relay`) отива в
    * [onSkip] с пътя си.
    */
@@ -45,6 +45,7 @@ object ProtocolCodec {
         "detached" -> Detached.serializer()
         "suggest" -> Suggestions.serializer()
         "tab.new" -> TabNewReply.serializer()
+        "tab.close" -> TabCloseReply.serializer()
         "worktree.new" -> WorktreeNewReply.serializer()
         "worktree.delete" -> WorktreeDeleteReply.serializer()
         "error" -> ErrorReply.serializer()

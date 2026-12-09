@@ -7,6 +7,7 @@ import com.idachev.supacoderemote.protocol.ErrorReply
 import com.idachev.supacoderemote.relay.RelayClient
 import com.idachev.supacoderemote.sessions.ListWatch
 import com.idachev.supacoderemote.sessions.SessionsRepository
+import com.idachev.supacoderemote.sessions.TabActions
 import com.idachev.supacoderemote.sessions.WorktreeActions
 import com.idachev.supacoderemote.settings.KeystoreSettingsStore
 import com.idachev.supacoderemote.settings.SettingsStore
@@ -55,6 +56,9 @@ class AppContainer(context: Context) {
   /** Изтриване на worktree и „Опресни“ на Mac-а (ЗД13). */
   val worktreeActions: WorktreeActions = WorktreeActions(relay, notices, refreshList = { sessions.refresh() }, scope = appScope)
 
+  /** Затваряне на таб от телефона (`tab.close`). */
+  val tabActions: TabActions = TabActions(relay, notices, refreshList = { sessions.refresh() }, scope = appScope)
+
   /**
    * Живите терминали (ДЗ17): до 4 таба остават закачени и след излизане от екрана. На main
    * нишката, защото екраните пипат същото състояние. Друг Mac или нов ключ го изчистват (ДЗ13).
@@ -96,9 +100,11 @@ class AppContainer(context: Context) {
     appScope.launch { settingsStore.settings.collect { relay.configure(it) } }
     appScope.launch {
       // Отказите на `worktree.new` са в диалога „Нов worktree“ (или в snackbar-а от него, ако е
-      // затворен); тези на изтриването и на „Опресни“ показва [WorktreeActions] на български.
+      // затворен); тези на изтриването и на „Опресни“ показва [WorktreeActions] на български, а тези на
+      // затварянето на таб — [TabActions].
       relay.messages.filterIsInstance<ErrorReply>()
         .filter { it.code?.startsWith(ErrorReply.WORKTREE_PREFIX) != true && it.code != ErrorReply.REFRESH_TIMEOUT }
+        .filter { it.code?.startsWith(ErrorReply.TAB_PREFIX) != true }
         .collect { notices.show(HostLabels.error(it, relay.hostApp.value)) }
     }
   }

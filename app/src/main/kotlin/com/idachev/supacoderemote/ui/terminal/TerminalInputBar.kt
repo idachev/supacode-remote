@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.idachev.supacoderemote.protocol.Caps
 import com.idachev.supacoderemote.protocol.TerminalKeys
 import com.idachev.supacoderemote.terminal.LiveKeys
 import com.idachev.supacoderemote.terminal.TerminalViewModel
@@ -194,6 +196,7 @@ private fun KeyRow(
       KeyButton("⋯", highlighted = moreKeys, tag = "more-keys") { settings.setMoreKeys(!moreKeys) }
       // В реда с клавиши, а не под „Прати“: там собственикът го натискаше вместо „Прати“.
       SuggestButton(suggesting, onClick = vm::suggest)
+      CloseTabButton(vm.contentId)
     }
     if (moreKeys) KeyRowLine(tag = "more-key-row") { MoreKeys(vm) }
   }
@@ -275,6 +278,41 @@ private fun SuggestButton(suggesting: Boolean, onClick: () -> Unit) {
       Icon(TerminalIcons.Suggest, contentDescription = "Предложи")
     }
   }
+}
+
+/**
+ * „Затвори таба“ (⌘W на Mac-а), най-вдясно, за да не се натисне случайно. Само ако Mac-ът разбира
+ * `tab.close` и табът е в списъка (там е id-то му). Пита винаги — решение на собственика: затварянето
+ * спира и програмата в таба, а отмяна няма.
+ */
+@Composable
+private fun CloseTabButton(contentId: String) {
+  val container = LocalAppContainer.current
+  val caps by container.relay.hostCaps.collectAsStateWithLifecycle()
+  val repos by container.sessions.repos.collectAsStateWithLifecycle()
+  if (caps?.contains(Caps.TAB_CLOSE) != true) return
+  val tab = repos.orEmpty().asSequence().flatMap { it.worktrees }.flatMap { it.tabs }
+    .firstOrNull { it.contentId == contentId } ?: return
+  var asking by remember { mutableStateOf(false) }
+  val title = tab.title?.ifBlank { null } ?: "Таб"
+  FilledTonalIconButton(onClick = { asking = true }, modifier = Modifier.size(36.dp).testTag("terminal-close-tab")) {
+    Icon(TerminalIcons.CloseTab, contentDescription = "Затвори таба")
+  }
+  if (asking) AlertDialog(
+    onDismissRequest = { asking = false },
+    title = { Text("Да затворя ли таба „$title“?") },
+    text = { Text(if (tab.isBusy) "В таба работи програма. Тя ще спре на Mac-а." else "Табът се затваря и на Mac-а.") },
+    confirmButton = {
+      TextButton(
+        onClick = {
+          asking = false
+          container.tabActions.close(tab.id, contentId, title)
+        },
+        modifier = Modifier.testTag("terminal-close-tab-confirm"),
+      ) { Text("Затвори") }
+    },
+    dismissButton = { TextButton(onClick = { asking = false }) { Text("Отказ") } },
+  )
 }
 
 /**

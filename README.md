@@ -53,6 +53,8 @@ in the fork.
   nearest thing to ⌘K on the Mac), PgUp, PgDn, Home, End, Enter, `!` and `/`. PgUp/PgDn go to the
   program (Claude Code scrolls its own history with them); separate buttons scroll the phone's
   own scrollback.
+- **Close tab**: ✕ at the far right of the key row closes the tab on the Mac (`tab.close`, like
+  ⌘W), always after a confirmation. Shown only when the Mac supports it.
 - **Live keys**: a mode where every key from the phone keyboard goes to the terminal at once,
   for y/n prompts, agent menus and shell line editing.
 - **Suggest**: asks the Mac for a few things to type next. The Mac runs `claude -p` locally and

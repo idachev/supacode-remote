@@ -68,6 +68,7 @@ fun MainNavigation() {
 
   ShowNotices(snackbar)
   CloseDeletedWorktrees(backStack)
+  CloseClosedTabs(backStack)
   OpenTerminalFromNotice(backStack)
 
   Box(Modifier.fillMaxSize()) {
@@ -151,6 +152,20 @@ private fun CloseDeletedWorktrees(backStack: MutableList<NavKey>) {
   val container = LocalAppContainer.current
   LaunchedEffect(Unit) {
     container.worktreeActions.deleted.collect { backStack.closeWorktree(it) }
+  }
+}
+
+/**
+ * Затворен от телефона таб: маха се само екранът му. Отворен над него екран (напр. „Mac-ове“, докато
+ * чака отговор) остава (ревю F4). Терминалът никога не е на дъното на стека.
+ */
+@Composable
+private fun CloseClosedTabs(backStack: MutableList<NavKey>) {
+  val container = LocalAppContainer.current
+  LaunchedEffect(Unit) {
+    container.tabActions.closed.collect { contentId ->
+      backStack.removeAll { it is TerminalKey && it.contentId == contentId }
+    }
   }
 }
 

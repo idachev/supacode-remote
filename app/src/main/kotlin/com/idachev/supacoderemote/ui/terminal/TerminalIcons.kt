@@ -44,6 +44,12 @@ object TerminalIcons {
       "M19,15l-1.25,2.75L15,19l2.75,1.25L19,23l1.25,-2.75L23,19l-2.75,-1.25L19,15z",
   )
 
+  /** „close“: „Затвори таба“ — като ⌘W на Mac-а. */
+  val CloseTab: ImageVector = pathIcon(
+    "CloseTab",
+    "M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z",
+  )
+
   /** „keyboard_hide“: полето е разпънато, бутонът го прибира с клавиатурата. */
   val KeyboardHide: ImageVector = pathIcon(
     "KeyboardHide",
