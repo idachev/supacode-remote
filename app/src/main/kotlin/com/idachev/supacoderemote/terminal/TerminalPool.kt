@@ -118,6 +118,14 @@ class TerminalPool(
     if (caps == null || Caps.ATTACH_KEEP !in caps) release(session) else session.hide()
   }
 
+  /**
+   * Табът е затворен от телефона: терминалът му излиза от пула веднага, без да чака два списъка без
+   * него. Без `detach` — Mac-ът вече е откачил всички от затворения таб.
+   */
+  fun forget(contentId: String) {
+    entries.firstOrNull { it.contentId == contentId }?.let { release(it, detach = false) }
+  }
+
   /** Недостиг на памет или дълго във фон (ДЗ20): остава само видимият. */
   fun shrinkToVisible() {
     entries.filter { !it.visible }.forEach { release(it) }

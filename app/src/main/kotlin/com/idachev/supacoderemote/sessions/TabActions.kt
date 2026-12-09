@@ -44,7 +44,7 @@ class TabActions(
   private val closes = mutableMapOf<Int, Wait>()
 
   init {
-    // Нова сесия не спира чакането (ревю F1): при смяна relay → LAN старият сокет остава отворен и
+    // Нова сесия не спира чакането: при смяна relay → LAN старият сокет остава отворен и
     // отговорът още може да дойде по него. id-тата растат през всички сесии, затова чужд отговор не
     // съвпада; ако отговор няма, срокът казва на потребителя.
     scope.launch { link.messages.collect { synchronized(lock) { onMessage(it) } } }
@@ -78,7 +78,7 @@ class TabActions(
 
   /**
    * Отказите `tab_*` показва само този клас, на български; друга грешка със същото id (напр. от
-   * relay-а) показва [com.idachev.supacoderemote.AppContainer] — тук само спира чакането (ревю F2).
+   * relay-а) показва [com.idachev.supacoderemote.AppContainer] — тук само спира чакането.
    */
   private fun onError(error: ErrorReply) {
     val wait = closes.remove(error.id ?: return) ?: return
@@ -87,7 +87,7 @@ class TabActions(
     notices.show("Не затворих таба „${wait.title}“: ${reason(error)}")
   }
 
-  /** Познатите кодове на български (ревю F3); непознат код — текстът на Mac-а. */
+  /** Познатите кодове на български; непознат код — текстът на Mac-а. */
   private fun reason(error: ErrorReply): String = when (error.code) {
     ErrorReply.TAB_INVALID -> "Mac-ът не го намира"
     ErrorReply.TAB_FAILED -> "още е отворен на Mac-а"

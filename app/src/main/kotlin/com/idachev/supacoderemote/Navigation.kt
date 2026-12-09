@@ -156,8 +156,8 @@ private fun CloseDeletedWorktrees(backStack: MutableList<NavKey>) {
 }
 
 /**
- * Затворен от телефона таб: маха се само екранът му. Отворен над него екран (напр. „Mac-ове“, докато
- * чака отговор) остава (ревю F4). Терминалът никога не е на дъното на стека.
+ * Затворен от телефона таб: маха се само екранът му, а терминалът излиза от пула. Отворен над него екран (напр. „Mac-ове“, докато
+ * чака отговор) остава. Терминалът никога не е на дъното на стека.
  */
 @Composable
 private fun CloseClosedTabs(backStack: MutableList<NavKey>) {
@@ -165,6 +165,7 @@ private fun CloseClosedTabs(backStack: MutableList<NavKey>) {
   LaunchedEffect(Unit) {
     container.tabActions.closed.collect { contentId ->
       backStack.removeAll { it is TerminalKey && it.contentId == contentId }
+      container.terminalPool.forget(contentId)
     }
   }
 }

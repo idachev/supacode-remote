@@ -112,6 +112,16 @@ class TerminalPoolTest {
   }
 
   @Test
+  fun `затворен от телефона таб излиза от пула веднага и без detach`() = runTest(dispatcher) {
+    visit("A")
+    visit("B")
+    pool.forget("A")
+    runCurrent()
+    assertEquals(listOf("B"), ids())
+    assertTrue(detaches().isEmpty())
+  }
+
+  @Test
   fun `attach носи keep при attach keep в caps`() = runTest(dispatcher) {
     visit("A")
     assertEquals(true, attaches("A").single().keep)

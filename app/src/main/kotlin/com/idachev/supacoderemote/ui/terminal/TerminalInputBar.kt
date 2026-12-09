@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.idachev.supacoderemote.protocol.Caps
+import com.idachev.supacoderemote.protocol.Tab
 import com.idachev.supacoderemote.protocol.TerminalKeys
 import com.idachev.supacoderemote.terminal.LiveKeys
 import com.idachev.supacoderemote.terminal.TerminalViewModel
@@ -282,8 +283,8 @@ private fun SuggestButton(suggesting: Boolean, onClick: () -> Unit) {
 
 /**
  * „Затвори таба“ (⌘W на Mac-а), най-вдясно, за да не се натисне случайно. Само ако Mac-ът разбира
- * `tab.close` и табът е в списъка (там е id-то му). Пита винаги — решение на собственика: затварянето
- * спира и програмата в таба, а отмяна няма.
+ * `tab.close` и табът е в списъка (там е id-то му). Пита винаги: затварянето спира и програмата в
+ * таба, а отмяна няма.
  */
 @Composable
 private fun CloseTabButton(contentId: String) {
@@ -294,24 +295,31 @@ private fun CloseTabButton(contentId: String) {
   val tab = repos.orEmpty().asSequence().flatMap { it.worktrees }.flatMap { it.tabs }
     .firstOrNull { it.contentId == contentId } ?: return
   var asking by remember { mutableStateOf(false) }
-  val title = tab.title?.ifBlank { null } ?: "Таб"
   FilledTonalIconButton(onClick = { asking = true }, modifier = Modifier.size(36.dp).testTag("terminal-close-tab")) {
     Icon(TerminalIcons.CloseTab, contentDescription = "Затвори таба")
   }
-  if (asking) AlertDialog(
-    onDismissRequest = { asking = false },
+  if (asking) CloseTabDialog(tab, onDismiss = { asking = false })
+}
+
+/** Въпросът преди затваряне; при зает таб казва, че програмата ще спре. */
+@Composable
+private fun CloseTabDialog(tab: Tab, onDismiss: () -> Unit) {
+  val tabActions = LocalAppContainer.current.tabActions
+  val title = tab.title?.ifBlank { null } ?: "Таб"
+  AlertDialog(
+    onDismissRequest = onDismiss,
     title = { Text("Да затворя ли таба „$title“?") },
     text = { Text(if (tab.isBusy) "В таба работи програма. Тя ще спре на Mac-а." else "Табът се затваря и на Mac-а.") },
     confirmButton = {
       TextButton(
         onClick = {
-          asking = false
-          container.tabActions.close(tab.id, contentId, title)
+          onDismiss()
+          tabActions.close(tab.id, tab.contentId, title)
         },
         modifier = Modifier.testTag("terminal-close-tab-confirm"),
       ) { Text("Затвори") }
     },
-    dismissButton = { TextButton(onClick = { asking = false }) { Text("Отказ") } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Отказ") } },
   )
 }
 
