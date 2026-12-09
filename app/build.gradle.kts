@@ -4,6 +4,13 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+// Подписът на release (APK-то за телефона). build-project.sh ги подава: ключът е извън git, а
+// паролата е в macOS Keychain, както в itdrivesme. Чете се през providers, за да ги вижда
+// configuration cache като вход.
+val releaseKeystore = providers.environmentVariable("SUPACODE_REMOTE_KEYSTORE")
+val releaseKeystorePassword = providers.environmentVariable("SUPACODE_REMOTE_KEYSTORE_PASSWORD")
+val releaseSigningPresent = releaseKeystore.isPresent && releaseKeystorePassword.isPresent
+
 // Стойностите идват от build-project.sh. Не се смятат тук: configuration cache
 // иначе би показал час от предишен билд.
 val buildTimeUtc = providers.gradleProperty("supacodeRemoteBuildTimeUtc").orElse("unknown")
@@ -23,10 +30,28 @@ android {
     buildConfigField("String", "GIT_SHORT_SHA", "\"${gitShortSha.get()}\"")
   }
 
+  signingConfigs {
+    if (releaseSigningPresent) {
+      create("release") {
+        storeFile = file(releaseKeystore.get().replaceFirst(Regex("^~"), System.getProperty("user.home")))
+        storePassword = releaseKeystorePassword.get()
+        keyAlias = "supacode-remote"
+        keyPassword = releaseKeystorePassword.get()
+      }
+    }
+  }
+
   buildTypes {
     release {
+      // R8 не е пускан: JS мостът на WebView-то и serialization биха искали правила, а
+      // приложението не отива в магазин.
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // Никога с debug ключа: друг подпис не се инсталира върху приложението и би искал
+      // uninstall, който трие ключа за връзка. Без ключ задачите долу спират.
+      if (releaseSigningPresent) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
   }
   compileOptions {
@@ -43,6 +68,21 @@ android {
   packaging {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+  }
+}
+
+tasks.configureEach {
+  // Всяка задача, която прави release APK или bundle.
+  if (name in setOf("assembleRelease", "packageRelease", "validateSigningRelease", "bundleRelease", "signReleaseBundle", "packageReleaseBundle")) {
+    val present = releaseSigningPresent
+    doFirst {
+      if (!present) {
+        throw GradleException(
+          "Няма ключ за release: липсват SUPACODE_REMOTE_KEYSTORE и SUPACODE_REMOTE_KEYSTORE_PASSWORD. " +
+            "Строй с ./build-project.sh (чете Keychain: supacode-remote / supacode-remote-android-keystore).",
+        )
+      }
     }
   }
 }

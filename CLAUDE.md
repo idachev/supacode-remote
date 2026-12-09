@@ -20,16 +20,23 @@ repo-то на Supacode (fork-а с remote access): `docs/plans/2026-11-03-remot
 Това правило се спазва **всеки път**, без да се пита.
 
 ```bash
-./build-project.sh       # unit тестове + debug APK, логът е в ./tmp/claude-logs/
+./build-project.sh       # unit тестове + подписан release APK, логът е в ./tmp/claude-logs/
 scripts/deploy-apk.sh    # APK-то в папката от APK_DIR, старите в old/
 ```
 
 **Преди всеки commit пусни `./build-project.sh` поне веднъж.**
 
-Строй **само debug**. Приложението е лично и не отива в магазин.
+APK-то за телефона е **release, подписан с един ключ** (решение на собственика, 2026-12-09):
+debug APK-то караше телефона да пита за проверка преди всеки update. Ключът е
+`~/.android/keystores/supacode-remote-release.jks`, паролата — в macOS Keychain (account
+`supacode-remote`, service `supacode-remote-android-keystore`), както в itdrivesme.
+`build-project.sh` ги подава на Gradle; без тях `assembleRelease` спира, без резерва към debug
+ключа. Друг ключ не се инсталира върху приложението: иска uninstall, а той трие ключа за връзка.
+Подробно — README.md, „Signing“. R8 не е пуснат. Приложението е лично и не отива в магазин.
 
 След всеки успешен билд за телефона пусни `scripts/deploy-apk.sh`. Той слага APK-то в
-папката `APK_DIR` с дата и час в името (`supacode-remote-debug-<ГГГГММДД>-<ЧЧММ>.apk`),
+папката `APK_DIR` с часа на билда (UTC) и SHA-то в името (`supacode-remote-<ГГГГММДД>-<ЧЧММ>Z-<sha>.apk`,
+същите стойности като в „Настройка“; взема ги от `build-info.env` на билда),
 мести предишните в `old/` и отваря папката във Finder (за синхронизираща се папка като
 Dropbox). `APK_DIR` идва от средата или от `scripts/deploy-apk.local` — локален файл извън
 git, напр. `APK_DIR="$HOME/Dropbox/mobile/<user>/supacode-remote"`. Не копирай APK на ръка.

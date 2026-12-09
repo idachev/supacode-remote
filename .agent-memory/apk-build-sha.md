@@ -14,3 +14,6 @@ description: Read when the owner reports an APK version from „Настройк
   по-старо APK.
 - Проверка кой SHA е вътре в APK:
   `unzip -p <apk> 'classes*.dex' | strings | grep -E '^[0-9a-f]{7}$'`.
+- От 2026-12-09 името на файла в `APK_DIR` носи същия час (UTC) и SHA
+  (`supacode-remote-<ГГГГММДД>-<ЧЧММ>Z-<sha>.apk`, от `build-info.env` на билда). Затова и то сочи HEAD
+  при build-а, не непуснатите промени. APK-то, което Иван има, се познава по името.

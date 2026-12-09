@@ -80,14 +80,38 @@ in the fork.
 ./build-project.sh
 ```
 
-It runs the unit tests and builds the debug APK. The full Gradle output goes to
+It runs the unit tests and builds the signed release APK. The full Gradle output goes to
 `./tmp/claude-logs/build-project-<date>-<time>.log`. The APK is
-`app/build/outputs/apk/debug/app-debug.apk`.
+`app/build/outputs/apk/release/app-release.apk`.
 
 Install it on a phone or emulator with USB debugging on:
 
 ```sh
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+### Signing
+
+Every APK that goes to a phone is a release build signed with **one** key, so an update installs
+over the old app and keeps the connection key. A different key needs an uninstall first.
+
+- Keystore: `~/.android/keystores/supacode-remote-release.jks` (outside git; `*.jks` is
+  gitignored), alias `supacode-remote`, RSA 4096.
+- Password: macOS Keychain, account `supacode-remote`, service `supacode-remote-android-keystore`
+  (store and key password the same).
+- `build-project.sh` exports `SUPACODE_REMOTE_KEYSTORE` and `SUPACODE_REMOTE_KEYSTORE_PASSWORD`;
+  `app/build.gradle.kts` reads them. Without them `assembleRelease` stops with a clear message;
+  there is no fallback to the debug key.
+- Keep a copy of the `.jks` and its password in a password manager.
+
+On another Mac, with your own key:
+
+```sh
+security add-generic-password -a supacode-remote -s supacode-remote-android-keystore -w '<password>'
+```
+
+```sh
+keytool -genkeypair -keystore ~/.android/keystores/supacode-remote-release.jks -storetype PKCS12 -alias supacode-remote -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Supacode Remote"
 ```
 
 `scripts/deploy-apk.sh` copies the APK into a folder that syncs to the phone (for example a
@@ -97,6 +121,10 @@ Dropbox folder). It reads the folder from `APK_DIR`, set in the environment or i
 ```sh
 APK_DIR="$HOME/Dropbox/<your folder>/supacode-remote"
 ```
+
+The file is named `supacode-remote-<YYYYMMDD>-<HHMM>Z-<sha>.apk`: the build time in UTC and the
+commit, the same values the setup screen shows. So you can see before installing whether the
+phone already has this build.
 
 ## First run
 
@@ -178,7 +206,7 @@ app/src/main/kotlin/com/idachev/supacoderemote/
 app/src/main/assets/terminal/   xterm.js 5.5.0 and the page around it (no CDN at runtime)
 app/src/test/                   unit tests
 tools/mock-host.mjs             local mock of the relay and the Mac
-scripts/deploy-apk.sh           copies the debug APK to a folder that syncs to the phone
+scripts/deploy-apk.sh           copies the release APK to a folder that syncs to the phone
 docs/CONTEXT.md                 the project's vocabulary (Bulgarian)
 CLAUDE.md                       working rules for development (Bulgarian)
 ```
