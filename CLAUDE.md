@@ -37,8 +37,8 @@ debug APK-то караше телефона да пита за проверка
 След всеки успешен билд за телефона пусни `scripts/deploy-apk.sh`. Той слага APK-то в
 папката `APK_DIR` с часа на билда (UTC) и SHA-то в името (`supacode-remote-<ГГГГММДД>-<ЧЧММ>Z-<sha>.apk`,
 същите стойности като в „Настройка“; взема ги от `build-info.env` на билда),
-мести предишните в `old/` и отваря папката във Finder (за синхронизираща се папка като
-Dropbox). `APK_DIR` идва от средата или от `scripts/deploy-apk.local` — локален файл извън
+мести предишните в `old/` и чака Dropbox да качи файла (`isUploaded` от `fileproviderctl
+evaluate`). Finder отваря само ако до 60 s не е качено, и то свит в Dock-а. `APK_DIR` идва от средата или от `scripts/deploy-apk.local` — локален файл извън
 git, напр. `APK_DIR="$HOME/Dropbox/mobile/<user>/supacode-remote"`. Не копирай APK на ръка.
 
 ## Скеле и версии

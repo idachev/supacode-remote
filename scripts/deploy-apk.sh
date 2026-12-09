@@ -12,8 +12,13 @@
 #
 # В папката остава точно едно APK, за да не се инсталира по грешка старо. Предишните
 # отиват в old/ преди копирането, така че и при грешка по средата новото не е смесено
-# със старите. Накрая папката се отваря във Finder, защото иначе Dropbox понякога не
-# качва файла веднага.
+# със старите.
+#
+# Dropbox на macOS е File Provider (~/Library/CloudStorage). Понякога не качва файл, копиран от
+# терминала, докато Finder не отвори папката. Команда за „качи сега“ няма (fileproviderctl вече
+# няма такава), затова скриптът чака качването по `isUploaded` от `fileproviderctl evaluate`.
+# Ако до UPLOAD_WAIT_S секунди не е качено, отваря папката във Finder минимизирана в Dock-а,
+# без да вади Finder отпред, и чака още толкова.
 set -euo pipefail
 
 SRC="app/build/outputs/apk/release/app-release.apk"
@@ -52,4 +57,51 @@ find "$DEST" -maxdepth 1 -name '*.apk' -exec mv {} "$DEST/old/" \;
 cp "$SRC" "$DEST/$NAME"
 
 echo "APK: $DEST/$NAME"
-open "$DEST"
+
+UPLOAD_WAIT_S="${UPLOAD_WAIT_S:-60}"
+
+is_uploaded() {
+  # Първо целия изход: с pipefail `| grep -q` би дал грешка, когато grep спре рано.
+  local state
+  state="$(fileproviderctl evaluate "$1" 2>/dev/null || true)"
+  [[ "$state" == *"isUploaded = 1;"* ]]
+}
+
+# Чака до $2 секунди файла $1 да се качи.
+wait_uploaded() {
+  local deadline=$((SECONDS + $2))
+  while [ $SECONDS -lt "$deadline" ]; do
+    is_uploaded "$1" && return 0
+    sleep 3
+  done
+  return 1
+}
+
+# Прозорец на Finder към папката, свит в Dock-а. Без `activate` Finder не излиза отпред.
+open_finder_minimized() {
+  osascript - "$1" <<'APPLESCRIPT' >/dev/null
+on run argv
+  tell application "Finder"
+    set w to make new Finder window to (POSIX file (item 1 of argv) as alias)
+    set collapsed of w to true
+  end tell
+end run
+APPLESCRIPT
+}
+
+if [[ "$(cd "$DEST" && pwd -P)" != "$HOME/Library/CloudStorage/"* ]]; then
+  # Не е File Provider папка: няма какво да се чака.
+  exit 0
+fi
+if wait_uploaded "$DEST/$NAME" "$UPLOAD_WAIT_S"; then
+  echo "Качено в Dropbox."
+  exit 0
+fi
+echo "Не е качено след ${UPLOAD_WAIT_S} s; отварям папката във Finder (в Dock-а)."
+open_finder_minimized "$DEST" || open -g "$DEST"
+if wait_uploaded "$DEST/$NAME" "$UPLOAD_WAIT_S"; then
+  echo "Качено в Dropbox."
+else
+  echo "ВНИМАНИЕ: още не е качено. Виж Dropbox." >&2
+  exit 2
+fi
