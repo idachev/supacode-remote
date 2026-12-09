@@ -144,7 +144,7 @@ fun MainNavigation() {
 /**
  * [Notices] в snackbar-а: `showSnackbar` чака, докато съобщението изчезне, затова излизат едно след
  * друго. Срокът е наш, а не `Short` / `Long`: те са 4 s и 10 s, а настройките за достъпност на
- * Android ги удължават още — съобщение като „Затворих таба …“ стоеше и пречеше.
+ * Android ги удължават още — кратко потвърждение би закривало горната част на екрана.
  */
 @Composable
 private fun ShowNotices(snackbar: SnackbarHostState) {

@@ -78,7 +78,6 @@ internal fun InputBar(
   modifier: Modifier = Modifier,
 ) {
   var field by fieldState
-  val focusManager = LocalFocusManager.current
   // Паметта за думата в процес живее с екрана; самото View — само докато режимът е включен.
   val liveKeysInput = remember { LiveKeys(vm::sendLive) }
   var liveView by remember { mutableStateOf<LiveKeysView?>(null) }
@@ -98,28 +97,7 @@ internal fun InputBar(
     }
   }
 
-  // Включени „Живи клавиши“: клавиатурата пише в невидимото поле, а не в полето за ред.
-  LaunchedEffect(liveKeys, liveView) {
-    val view = liveView ?: return@LaunchedEffect
-    if (liveKeys) {
-      focusManager.clearFocus()
-      // След layout-а, иначе requestFocus на току-що добавено View понякога не хваща.
-      view.post { view.showKeyboard() }
-    }
-  }
-
-  // Изключени „Живи клавиши“: без фокус в полето клавиатурата остава вързана към махнатото
-  // невидимо поле и не пише никъде. Само при превключване, не при първото показване.
-  var wasLiveKeys by remember { mutableStateOf(liveKeys) }
-  LaunchedEffect(liveKeys) {
-    val switchedOff = wasLiveKeys && !liveKeys
-    wasLiveKeys = liveKeys
-    if (!switchedOff) return@LaunchedEffect
-    // Полето е добавено в този кадър; фокусът хваща едва след layout-а.
-    withFrameNanos { }
-    fieldFocus.requestFocus()
-    keyboard?.show()
-  }
+  LiveKeysFocusEffects(liveKeys, liveView, fieldFocus)
 
   Column(
     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -167,6 +145,34 @@ internal fun InputBar(
         ) { Text("Прати") }
       }
     }
+  }
+}
+
+/**
+ * Фокусът при превключване на „Живи клавиши“. Включени: клавиатурата пише в невидимото поле, а не
+ * в полето за ред. Изключени: без фокус в полето клавиатурата остава вързана към махнатото невидимо
+ * поле и не пише никъде — затова полето го взема, но само при превключване, не при първото показване.
+ */
+@Composable
+private fun LiveKeysFocusEffects(liveKeys: Boolean, liveView: LiveKeysView?, fieldFocus: FocusRequester) {
+  val focusManager = LocalFocusManager.current
+  val keyboard = LocalSoftwareKeyboardController.current
+  LaunchedEffect(liveKeys, liveView) {
+    val view = liveView ?: return@LaunchedEffect
+    if (!liveKeys) return@LaunchedEffect
+    focusManager.clearFocus()
+    // След layout-а, иначе requestFocus на току-що добавено View понякога не хваща.
+    view.post { view.showKeyboard() }
+  }
+  var wasLiveKeys by remember { mutableStateOf(liveKeys) }
+  LaunchedEffect(liveKeys) {
+    val switchedOff = wasLiveKeys && !liveKeys
+    wasLiveKeys = liveKeys
+    if (!switchedOff) return@LaunchedEffect
+    // Полето е добавено в този кадър; фокусът хваща едва след layout-а.
+    withFrameNanos { }
+    fieldFocus.requestFocus()
+    keyboard?.show()
   }
 }
 
