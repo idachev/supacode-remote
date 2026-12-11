@@ -16,8 +16,8 @@ class FuzzyMatchTest {
   }
 
   @Test
-  fun `две грешки от третата буква нататък, а дотогава — точно`() {
-    assertEquals(listOf(0, 0, 0, 2, 2, 2), listOf("", "a", "ab", "abc", "abcd", "abcdefghijkl").map(FuzzyMatch::allowedErrors))
+  fun `две грешки от четвъртата буква нататък, а дотогава — точно`() {
+    assertEquals(listOf(0, 0, 0, 0, 2, 2), listOf("", "a", "ab", "abc", "abcd", "abcdefghijkl").map(FuzzyMatch::allowedErrors))
   }
 
   @Test

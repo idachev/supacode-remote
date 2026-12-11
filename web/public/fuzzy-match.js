@@ -3,10 +3,10 @@
 // в името. Две грешки в кратка дума намират почти всичко, затова `sessionRows` показва само
 // най-близките: с повече грешки търси едва ако с по-малко няма нищо.
 
-const MIN_FUZZY_LENGTH = 3;
+const MIN_FUZZY_LENGTH = 4;
 const MAX_ERRORS = 2;
 
-/** Най-много търпимите грешки: от 3 букви нагоре — две; по-кратко се търси точно. */
+/** Най-много търпимите грешки: от 4 букви нагоре — две; по-кратко се търси точно. */
 export function allowedErrors(query) {
   return query.length >= MIN_FUZZY_LENGTH ? MAX_ERRORS : 0;
 }

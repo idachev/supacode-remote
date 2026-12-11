@@ -253,7 +253,7 @@ class SessionGroupsTest {
     assertEquals(listOf("repo shop"), describe(SessionGroups.rows(list, query = "shop")))
     assertEquals("една грешка", listOf("repo shop", "repo ship"), describe(SessionGroups.rows(list, query = "shxp")))
     assertEquals("две грешки", listOf("repo grape"), describe(SessionGroups.rows(list, query = "xxape")))
-    assertEquals("две букви са точно", emptyList<String>(), describe(SessionGroups.rows(list, query = "sx")))
+    assertEquals("три букви са точно", emptyList<String>(), describe(SessionGroups.rows(list, query = "sxo")))
     assertEquals("без sections е същото", listOf("repo shop", "repo ship"), describe(SessionGroups.rows(list.repos, query = "shxp")))
   }
 

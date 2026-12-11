@@ -10,10 +10,10 @@ package com.idachev.supacoderemote.sessions
  */
 object FuzzyMatch {
 
-  private const val MIN_FUZZY_LENGTH = 3
+  private const val MIN_FUZZY_LENGTH = 4
   private const val MAX_ERRORS = 2
 
-  /** Най-много търпимите грешки: от 3 букви нагоре — две; по-кратко се търси точно. */
+  /** Най-много търпимите грешки: от 4 букви нагоре — две; по-кратко се търси точно. */
   fun allowedErrors(query: String): Int = if (query.length >= MIN_FUZZY_LENGTH) MAX_ERRORS else 0
 
   /** Има ли в [text] парче, което се различава от [query] с най-много [maxErrors] грешки. */

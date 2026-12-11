@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { allowedErrors, fuzzyMatches } from '../public/fuzzy-match.js';
 import { findTab, sessionRows, worktreeOrder } from '../public/session-groups.js';
 
-test('две грешки от третата буква нататък, а дотогава — точно', () => {
-  assert.deepEqual(['', 'a', 'ab', 'abc', 'abcd', 'abcdefghijkl'].map(allowedErrors), [0, 0, 0, 2, 2, 2]);
+test('две грешки от четвъртата буква нататък, а дотогава — точно', () => {
+  assert.deepEqual(['', 'a', 'ab', 'abc', 'abcd', 'abcdefghijkl'].map(allowedErrors), [0, 0, 0, 0, 2, 2]);
 });
 
 test('търсене с грешки, размяна и кирилица', () => {
@@ -58,7 +58,7 @@ test('търсенето показва само най-близките — п�
   assert.deepEqual(found('shop'), ['repo:shop']);
   assert.deepEqual(found('shxp'), ['repo:shop', 'repo:ship']);
   assert.deepEqual(found('xxape'), ['repo:grape']);
-  assert.deepEqual(found('sx'), []);
+  assert.deepEqual(found('sxo'), []);
   assert.deepEqual(found('shxp', { repos: named }), ['repo:shop', 'repo:ship']);
 });
 
