@@ -1,5 +1,5 @@
 // `resize` с `hold:true` в mock-а (раздел „resize“ в протокола на branch `remote-client-host`).
-// Решения на 3amigos (2026-11-18): истински срок без собственик (тук скъсен с MOCK_HOLD_GRACE_MS),
+// Истински срок без собственик (тук скъсен с MOCK_HOLD_GRACE_MS),
 // Ctrl+L само за таб с агент, а при край без по-нов resize размерът се връща към този на Mac-а.
 // Собствен mock: срокът е скъсен, а таймерите от тук не бива да стигат до другите тестове.
 import { after, test } from 'node:test';
@@ -38,7 +38,7 @@ async function hold(c, contentId, cols, rows) {
   await waitFor(() => hasSize(c, contentId, cols, rows, mark), `size ${cols}×${rows}`);
 }
 
-// Ревю F1: read-only терминал не получава Ctrl+L, дори с агент.
+// Read-only терминал не получава Ctrl+L, дори с агент.
 test('hold праща Ctrl+L само на таб с агент, който не е read-only', async (t) => {
   const c = await connect(t, mock);
   const tabs = allTabs(await c.request({ t: 'list' }));

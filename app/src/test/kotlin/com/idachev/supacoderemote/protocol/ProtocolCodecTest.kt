@@ -275,8 +275,8 @@ class ProtocolCodecTest {
 
   // ---- пропуснати елементи ----
   //
-  // КЛ3 (R31 на Mac клиента): лош елемент на масив се пропуска сам, не целият кадър, и се докладва
-  // с пътя си. КЛ7: същото за масивите в `hello` и `relay` (като `elements` в Mac клиента).
+  // Лош елемент на масив се пропуска сам, не целият кадър, и се докладва с пътя си — и в `list`, и в
+  // `hello`, и в `relay`.
 
   /** Чете кадъра и проверява, че са пропуснати точно [skipped]. */
   private fun decodeSkipping(text: String, vararg skipped: String): ServerMessage? {
@@ -308,7 +308,7 @@ class ProtocolCodecTest {
     )
     assertEquals(listOf("t2"), wrongType.map { it.id })
 
-    // КЛ13: `busy` казва, че затварянето на таба би прекъснало програма; стар host го изпуска.
+    // `busy` казва, че затварянето на таба би прекъснало програма; стар host го изпуска.
     val busy = tabsSkipping(
       """{"id":"t1","contentId":"c1","busy":true},{"id":"t2","contentId":"c2"},{"id":"t3","contentId":"c3","busy":"yes"}""",
       "repos[0].worktrees[0].tabs[2]",

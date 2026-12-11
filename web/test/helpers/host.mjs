@@ -5,7 +5,7 @@ import { b64, waitFor } from './mock.mjs';
 
 /**
  * Свързва се с `target`; спира се в края на теста и при падане — иначе висящата връзка спира
- * `npm test` (ЧК4). `options` са на `HostController`.
+ * `npm test`. `options` са на `HostController`.
  */
 export function connectHost(t, target, { hostId = null, settings = target.settings, ...options } = {}) {
   const relay = new RelayClient({ timing: { lanRetryFirstMs: 300, lanRetryMaxMs: 600 } });
@@ -59,7 +59,7 @@ function macLog(target) {
 
 function pageActions({ relay, host, attachedFor }) {
   return {
-    /** Чака пътя („relay“ или „lan“) с `caps` по него: дотогава сесията може да се смени (ЧК4). */
+    /** Чака пътя („relay“ или „lan“) с `caps` по него: дотогава сесията може да се смени. */
     async onPath(path) {
       host.setActive(true);
       await waitFor(() => relay.state.hostSession != null && relay.state.path === path && relay.state.caps, `${path} с caps`, 10_000);

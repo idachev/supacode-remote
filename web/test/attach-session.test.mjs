@@ -83,7 +83,7 @@ test('detached завършва с причината', () => {
   assert.deepEqual(exits, [{ code: 0, reason: 'ended' }]);
 });
 
-// Ревю F7: Mac-ът отговаря на неуспешен attach с грешка с id, без contentId.
+// Mac-ът отговаря на неуспешен attach с грешка с id, без contentId.
 test('грешка за текущия attach завършва с нейния текст, а чужда — не', () => {
   const { session, host, exits } = setup();
   session.start();
@@ -100,7 +100,7 @@ test('stop затваря таба и връща терминала', () => {
   session.stop();
   assert.deepEqual(host.calls.slice(-2), [['close'], ['setActive', false]]);
   assert.ok(written().endsWith(RESTORE));
-  // Ревю F9: вложени kitty push-ове; pop с голямо N нулира целия stack (Ghostty FlagStack.pop).
+  // Вложени kitty push-ове; pop с голямо N нулира целия stack (Ghostty FlagStack.pop).
   assert.ok(RESTORE.includes('\x1b[<99u'));
 });
 

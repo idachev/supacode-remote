@@ -60,7 +60,7 @@ class TerminalLinksTest {
     assertFalse(TerminalLinks.isWebUrl("file:///etc/hosts"))
     assertFalse(TerminalLinks.isWebUrl("https://"))
     assertFalse(TerminalLinks.isWebUrl(" https://relay.example.com"))
-    // Само userinfo или само порт не е host (F5).
+    // Само userinfo или само порт не е host.
     assertFalse(TerminalLinks.isWebUrl("http://user@/path"))
     assertFalse(TerminalLinks.isWebUrl("http://a@b@/x"))
     assertFalse(TerminalLinks.isWebUrl("http://:8080/x"))

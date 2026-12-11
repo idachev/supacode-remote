@@ -104,7 +104,7 @@ test('detach по другия път спира и текущия път', () =
   assert.equal(deliver(relay, out('relay-late')), false);
 });
 
-// ---- по терминал (attach keep, ДЗ14–ДЗ16) ----
+// ---- по терминал (attach keep) ----
 //
 // С `keep` Mac-ът държи няколко терминала на една връзка. Правилото на gate-а е същото, но за
 // всеки терминал поотделно. Случаите и имената са същите като в Kotlin `TerminalStreamGateTest`.
@@ -197,8 +197,8 @@ test('attach без keep отменя чакащия attach на друг тер
   assert.equal(deliver(relay, out('b', 'B')), true);
 });
 
-// ДЗ8a: при нова сесия по LAN скритият B получава detach по relay-а веднага, а видимият A тече
-// по relay-а до своя attached по LAN (АЦ2) — тогава detach само за него.
+// При нова сесия по LAN скритият B получава detach по relay-а веднага, а видимият A тече
+// по relay-а до своя attached по LAN — тогава detach само за него.
 test('detach на скрит по другите пътища не пипа текущия път', () => {
   const { relay, lan, gate, deliver } = twoOnRelay();
   gate.attachSent(lan, 3, 'A', true);
@@ -211,8 +211,8 @@ test('detach на скрит по другите пътища не пипа те
   assert.equal(deliver(lan, out('a-live', 'A')), true);
 });
 
-// Ревю F1: A и B сменят пътя заедно; attached на B по LAN идва първи. A още чака своя attached
-// там, затова по relay-а тече до него (ДЗ14: detach само за терминала, чийто attached е дошъл).
+// A и B сменят пътя заедно; attached на B по LAN идва първи. A още чака своя attached
+// там, затова по relay-а тече до него (detach само за терминала, чийто attached е дошъл).
 test('attached на друг терминал не откача терминал, който сменя пътя', () => {
   const { relay, lan, gate, deliver } = twoOnRelay();
   gate.attachSent(lan, 3, 'A', true);

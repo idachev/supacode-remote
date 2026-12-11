@@ -134,7 +134,7 @@ class TerminalViewModelTest {
     assertEquals(AttachPhase.Attached(100, 30), vm.state.value.phase)
   }
 
-  /** КЛ2 (R23 на Mac клиента): вход тръгва чак след собствения `attached`, не след чужд `size`. */
+  /** Вход тръгва чак след собствения `attached`, не след чужд `size`. */
   @Test
   fun `нова сесия прави нов attach, а вход тръгва чак след неговия attached`() = runTest(dispatcher) {
     attached()
@@ -173,7 +173,7 @@ class TerminalViewModelTest {
     assertEquals(DetachRequest("c1"), link.sent.last())
   }
 
-  /** ДЗ19: скрит екран (друг отгоре, завъртане) не рисува. ДЗ17: връщането към таб е без мрежа. */
+  /** Скрит екран (друг отгоре, завъртане) не рисува. Връщането към таб е без мрежа. */
   @Test
   fun `с attach keep изходът на скрит екран чака, а затвореният остава жив в пула`() = runTest(dispatcher) {
     link.hostCaps.value = setOf("attach.keep")
@@ -457,7 +457,7 @@ class TerminalViewModelTest {
     assertStops("паднала връзка") { link.hostSession.value = null }
     setSession(2)
     emit(Attached(3, "c1", 120, 40))
-    // АЦ1: под „Настройка“ или при завъртане табът е скрит.
+    // Под „Настройка“ или при завъртане табът е скрит.
     assertStops("скрит екран") { vm.onHidden() }
   }
 

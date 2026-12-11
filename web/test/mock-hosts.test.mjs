@@ -27,7 +27,7 @@ test('нов таб на единия Mac не е в списъка на дру�
   }
 });
 
-// Ревю F4: старият host не знае `paneId` и го пренебрегва, без да спира кадъра. КЛ13: и `busy`.
+// Старият host не знае `paneId` и го пренебрегва, без да спира кадъра.
 test('старият host не праща layout и busy и пренебрегва paneId от грешен тип', async (t) => {
   const c = await connect(t, mock, OLD);
   const list = await c.request({ t: 'list' });

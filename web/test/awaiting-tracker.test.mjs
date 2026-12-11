@@ -1,4 +1,4 @@
-// УА2: кои табове току-що започнаха да чакат вход — само те дават известие.
+// Кои табове току-що започнаха да чакат вход — само те дават известие.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AwaitingTracker } from '../public/awaiting-tracker.js';

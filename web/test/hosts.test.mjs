@@ -1,4 +1,4 @@
-// Избор на Mac с нов relay (multi-host, АН2 / ОП20). Relay-ят тук е малък фалшив сървър със
+// Избор на Mac с нов relay. Relay-ят тук е малък фалшив сървър със
 // същите правила: `/client` без `host` е несвързан (`hostOnline:false`, `hosts`, без `host`),
 // а с `host=<id>` е свързан с този Mac.
 import { test, after } from 'node:test';

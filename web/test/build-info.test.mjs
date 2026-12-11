@@ -1,4 +1,4 @@
-// Кой код върти уеб app-ът (УА14): SHA на checkout-а при пускане, за „Настройка“ и лога.
+// Кой код върти уеб app-ът: SHA на checkout-а при пускане, за „Настройка“ и лога.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readBuildInfo } from '../src/build-info.mjs';

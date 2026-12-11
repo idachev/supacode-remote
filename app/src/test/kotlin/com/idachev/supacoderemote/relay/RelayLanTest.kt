@@ -168,7 +168,7 @@ class RelayLanTest {
   }
 
   /**
-   * ДЗ8a: relay-ят при жив LAN носи само ping — watch по него спира. RF2: при връщане от LAN нов
+   * Relay-ят при жив LAN носи само ping — watch по него спира. При връщане от LAN нов
    * `hello` по relay-а не тръгва — важат пазените му caps.
    */
   @Test
@@ -210,7 +210,7 @@ class RelayLanTest {
 
   /**
    * Mac-ът може да се върне с друга версия на Supacode, затова caps на relay сокета не оцеляват
-   * `hostOnline:false`: до новия `hello` са `null` и първият attach е без keep (ДЗ8b), както в уеб.
+   * `hostOnline:false`: до новия `hello` са `null` и първият attach е без keep, както в уеб.
    */
   @Test
   fun `Mac-ът изчезва от relay-а — caps на сокета чакат новия hello`() = runBlocking<Unit> {
@@ -335,7 +335,7 @@ class RelayLanTest {
     collector.cancel()
   }
 
-  /** ПБ1 (ДЗ8a): скрит таб след преминаване на LAN — detach по relay-а, по LAN нищо. */
+  /** Скрит таб след преминаване на LAN — detach по relay-а, по LAN нищо. */
   @Test
   fun `detach по другите пътища тръгва по relay-а, а не по текущия LAN`() = runBlocking<Unit> {
     relayServer.enqueue(relayHost(lanJson()))

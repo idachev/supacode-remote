@@ -35,8 +35,8 @@ class TerminalStreamGateTest {
   }
 
   /**
-   * F3: старият поток тече до `attached` на новия — няма дупка преди redraw-а. F1: кадър по стария
-   * след това (на път преди detach-а) не стига до екрана. F2: при обратния път старият поток не се
+   * Старият поток тече до `attached` на новия — няма дупка преди redraw-а. Кадър по стария
+   * след това (на път преди detach-а) не стига до екрана. При обратния път старият поток не се
    * смесва с новия attach преди неговия redraw.
    */
   @Test
@@ -133,7 +133,7 @@ class TerminalStreamGateTest {
     assertFalse(deliver(relay, out("relay-late")))
   }
 
-  // ---- attach keep: няколко терминала на един път (ДЗ14–ДЗ16) ----
+  // ---- attach keep: няколко терминала на един път ----
 
   /** A и B са живи по relay-а с keep: A е видимият, B — скритият. */
   private fun twoKeptOnRelay() {
@@ -143,7 +143,7 @@ class TerminalStreamGateTest {
     assertTrue(deliver(relay, attached(2, "B")))
   }
 
-  /** RF1: щом видимият е по LAN, по relay-а не остава нито един attach — и скритите (ДЗ8a). */
+  /** Щом видимият е по LAN, по relay-а не остава нито един attach — и скритите. */
   @Test
   fun `два терминала с keep текат заедно по relay-а до LAN attached на видимия`() {
     twoKeptOnRelay()
@@ -185,7 +185,7 @@ class TerminalStreamGateTest {
     assertFalse(deliver(relay, Output("B", "b")))
   }
 
-  /** RF4: detach на скрития спира само него. */
+  /** `detach` на скрития спира само него. */
   @Test
   fun `закъснял detach на скрит не спира видимия`() {
     twoKeptOnRelay()
@@ -216,7 +216,7 @@ class TerminalStreamGateTest {
   }
 
   /**
-   * ДЗ14: detach по стария път е само за терминала, чийто attached е дошъл. A също сменя пътя
+   * `detach` по стария път е само за терминала, чийто attached е дошъл. A също сменя пътя
    * (чака attached по LAN) и тече по relay-а дотогава; attached на B не бива да го откачи там.
    */
   @Test
@@ -232,8 +232,8 @@ class TerminalStreamGateTest {
   }
 
   /**
-   * ПБ1 (ДЗ8a): нова сесия по LAN — скритият B получава detach по relay-а веднага, а видимият A
-   * тече по relay-а до своя attached по LAN (АЦ2).
+   * Нова сесия по LAN — скритият B получава detach по relay-а веднага, а видимият A
+   * тече по relay-а до своя attached по LAN.
    */
   @Test
   fun `detach на скрит по другите пътища не пипа текущия път`() {

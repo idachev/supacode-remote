@@ -78,7 +78,7 @@ test('relay казва дали Mac-ът е онлайн, а от нов relay �
     { host: 'h1', hosts: [{ id: 'h1', name: 'Office Mac', online: true }, { id: 'default', name: null, online: false }] }],
 ]));
 
-// ПР3: `watch` и `attach keep` се ползват само ако са в `caps` на сокета (ДЗ1).
+// `watch` и `attach keep` се ползват само ако са в `caps` на сокета.
 test('hello пази hostId, lan, app и caps; стар host или грешен тип — без тях', () => {
   assertDecodes([
     ['{"t":"hello","v":1,"host":"Mock Mac","hostId":"h1","lan":{"addrs":["10.0.0.2"],"port":4,"fp":"aa","fpMac":"bb"}}',
@@ -132,8 +132,8 @@ test('encode пише JSON', () => {
 
 // ---- пропуснати елементи ----
 //
-// КЛ3 (R31 на Mac клиента): лош елемент на масив се пропуска сам, не целият кадър, и се докладва с
-// пътя си. ЧК5: същото за `hello` и `relay`. Същите случаи като в `ProtocolCodecTest` на телефона.
+// Лош елемент на масив се пропуска сам, не целият кадър, и се докладва с пътя си — и в `list`, и в
+// `hello`, и в `relay`. Същите случаи като в `ProtocolCodecTest` на телефона.
 
 /** Чете кадъра и проверява, че са пропуснати точно `skipped`. */
 function decodeSkipping(text, ...skipped) {
@@ -158,7 +158,7 @@ test('лош таб или агент се пропуска сам', () => {
   );
   assert.deepEqual(wrongType.map((t) => t.id), ['t2']);
 
-  // КЛ13: `busy` на таба минава до екрана; стар host го изпуска, а грешен тип прави таба лош.
+  // `busy` на таба минава до екрана; стар host го изпуска, а грешен тип прави таба лош.
   const busy = tabsSkipping(
     '{"id":"t1","contentId":"c1","busy":true},{"id":"t2","contentId":"c2"},{"id":"t3","contentId":"c3","busy":"yes"}',
     'repos[0].worktrees[0].tabs[2]',

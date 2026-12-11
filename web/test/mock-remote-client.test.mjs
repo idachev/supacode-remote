@@ -45,7 +45,7 @@ test('всеки worktree с табове има layout с един pane и вс
     assert.deepEqual(w.layout.groups[0].tree, { pane: pane.id });
     assert.deepEqual(pane.tabIds, w.tabs.map((tab) => tab.id));
   }
-  // КЛ13 (974aeeb1 във fork-а): `busy` — затварянето на таба би прекъснало програма. В mock-а:
+  // `busy` — затварянето на таба би прекъснало програма. В mock-а:
   // таб с агент или `working` е зает, чист shell — не.
   const tabs = allTabs(list);
   assert.ok(tabs.some((tab) => tab.agents.length > 0), 'има таб с агент');
@@ -134,7 +134,7 @@ test('грешен pane, посока или таб се отказват с pan
   }
 });
 
-// Ревю F1: Mac-ът затваря таба и когато shell-ът му свърши (`exit`).
+// Mac-ът затваря таба и когато shell-ът му свърши (`exit`).
 test('tab.close и exit в shell-а затварят таба, а закаченият получава detached', async (t) => {
   const { c, worktree, newTab } = await connect(t);
   const assertGone = async ({ tabId, contentId }) => {
@@ -161,7 +161,7 @@ const pushed = (c, mark = 0) => c.framesAfter(mark).filter((f) => f.t === 'list'
 
 test('watch праща list с id null само при промяна, а watch off спира', async (t) => {
   const { c, worktree, newTab } = await connect(t);
-  // КЛ6: по протокола `watch` без `on` значи `on:true`; отговорът винаги носи `on`.
+  // По протокола `watch` без `on` значи `on:true`; отговорът винаги носи `on`.
   for (const request of [{ t: 'watch' }, { t: 'watch', on: true }]) {
     const reply = await c.request(request);
     assert.deepEqual([reply.t, reply.on], ['watch', true]);
@@ -179,7 +179,7 @@ test('watch праща list с id null само при промяна, а watch 
   assert.equal(pushed(c, mark).length, 0, 'след watch off няма list');
 });
 
-// Ревю F3: строгите полета с грешен тип спират кадъра без отговор, в каквото и да е съобщение.
+// Строгите полета с грешен тип спират кадъра без отговор, в каквото и да е съобщение.
 test('строги полета с грешен тип спират кадъра без отговор', async (t) => {
   const { c, worktree, newTab } = await connect(t);
   await c.request({ t: 'watch', on: true });
@@ -197,7 +197,7 @@ test('строги полета с грешен тип спират кадъра
   assert.deepEqual(c.frames.filter((f) => ids.includes(f.id)), []);
 });
 
-// Ревю F2: Mac-ът, който е бил извън линия, вижда нова връзка: `watch` трябва да се прати наново.
+// Mac-ът, който е бил извън линия, вижда нова връзка: `watch` трябва да се прати наново.
 test('watch свършва, когато Mac-ът излезе от линия', async (t) => {
   const { c, newTab } = await connect(t);
   const tab = await newTab();

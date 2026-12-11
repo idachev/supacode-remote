@@ -37,7 +37,7 @@ class TerminalPoolTest {
 
   private class OrderedLink : FakeHostLink(caps = setOf("watch", "attach.keep")) {
 
-    /** Редът на attach-овете и на detach-овете по другите пътища (ПБ1). */
+    /** Редът на attach-овете и на detach-овете по другите пътища. */
     val order = mutableListOf<String>()
 
     override fun send(message: ClientMessage): Boolean {
@@ -143,7 +143,7 @@ class TerminalPoolTest {
     assertEquals("смяна на Mac-а", emptyList<String>(), ids())
   }
 
-  /** Видимият първо прави attach по новия път; неговият стар път спира gate-ът (АЦ2), не тук. */
+  /** Видимият първо прави attach по новия път; неговият стар път спира gate-ът, не тук. */
   @Test
   fun `нова сесия прави attach на видимия и detach на скрития, а скритият — при връщане`() = runTest(dispatcher) {
     visit("A")
@@ -160,7 +160,7 @@ class TerminalPoolTest {
     assertEquals(true, attaches("A").last().keep)
   }
 
-  /** ПБ1 (ДЗ8a): relay → LAN без видим таб — скритите не текат по relay-а до следващия attached. */
+  /** relay → LAN без видим таб — скритите не текат по relay-а до следващия attached. */
   @Test
   fun `нова сесия без видим таб пуска скритите по другите пътища`() = runTest(dispatcher) {
     visit("A")
@@ -183,7 +183,7 @@ class TerminalPoolTest {
     ),
   )
 
-  /** F4: list, поискан преди таба да съществува, може да дойде след отварянето му. */
+  /** `list`, поискан преди таба да съществува, може да дойде след отварянето му. */
   @Test
   fun `един стар list без скрития таб не го пуска, два поредни — пускат с detach`() = runTest(dispatcher) {
     visit("A")
@@ -295,7 +295,7 @@ class TerminalPoolTest {
   }
 
   /**
-   * F3: страницата на скрит таб се е заредила чак след като екранът е излязъл. Attach оттук би
+   * Страницата на скрит таб се е заредила чак след като екранът е излязъл. Attach оттук би
    * бил без keep при неизвестни caps и би спрял видимия — тръгва при показване.
    */
   @Test

@@ -1,4 +1,4 @@
-// HostController с `watch` и живите терминали (`attach keep`, ДЗ5, ДЗ7–ДЗ12, ДЗ22) срещу mock-а.
+// HostController с `watch` и живите терминали (`attach keep`) срещу mock-а.
 // Mock-ът е без LAN, освен за смяната на пътя: тя е нова сесия с attach-ове, които другаде не се гледат.
 // Броят се кадрите в лога на mock-а („message received … type: attach“), а `list` — по
 // изпратеното от `RelayClient`, защото mock-ът не пише `list` в лога.
@@ -47,13 +47,13 @@ test('без watch в caps (стар Mac) списъкът се пита по т
   const legacy = await startMock(LEGACY);
   t.after(() => legacy.stop());
   const c = await connect(t, { target: legacy, hostId: 'default', listIntervalMs: 200 });
-  // ДЗ26: стар Supacode (`default`) не праща `caps`.
+  // Стар Supacode (`default`) не праща `caps`.
   assert.deepEqual(c.relay.state.caps, []);
   const before = c.sent.filter((m) => m.t === 'list').length;
   await pause(1_000);
   assert.ok(c.sent.filter((m) => m.t === 'list').length >= before + 3, 'list по таймера');
   assert.equal(c.sent.some((m) => m.t === 'watch'), false);
-  // RF5: смяната на таб е detach + attach без keep, както преди.
+  // Смяната на таб е detach + attach без keep, както преди.
   const list = await waitFor(() => c.host.lastList, 'list');
   const [a, b] = list.repos.flatMap((r) => r.worktrees.flatMap((w) => w.tabs.map((tab) => tab.contentId)));
   const from = c.mark();
@@ -118,8 +118,8 @@ test('нова hostSession: attach само на видимия, скрития�
   assert.equal(c.released().length, 0);
 });
 
-// Стар Mac затваря таб без `detached`: само следващият `list` е без него (ДЗ12). А `list`, поискан
-// преди табът да съществува, може да дойде след отварянето му (ревю F4).
+// Стар Mac затваря таб без `detached`: само следващият `list` е без него. А `list`, поискан
+// преди табът да съществува, може да дойде след отварянето му.
 test('един стар list без скрития таб не го пуска, два поредни — пускат с detach', async (t) => {
   const c = await connect(t);
   await c.open('content-compact');
@@ -180,9 +180,9 @@ test('attach_limit свива набора до видимия и закача �
   assert.equal(c.messages.some((m) => m.t === 'error'), false);
 });
 
-// RF1: Task 2 (watch по сокет), Task 4 (gate по терминал) и Task 5 (набора) заедно при LAN → relay → LAN.
+// `watch` по сокет, gate-ът по терминал и наборът от живи табове заедно при смяна на пътя.
 //
-// КЛ2 (R23 на Mac клиента): по новия път входът чака собствения `attached` — иначе Enter или `y`
+// По новия път входът чака собствения `attached` — иначе Enter или `y`
 // стигат до prompt, който потребителят още не вижда. Без опашка: изпуснатото не тръгва после.
 test('LAN → relay → LAN при живи табове: вход чак след attached, detach за всички по relay-а, по LAN attach само на видимия', async (t) => {
   const c = await connect(t, { target: lanMock, path: 'lan' });
@@ -226,7 +226,7 @@ test('LAN → relay → LAN при живи табове: вход чак сле
   assert.deepEqual(c.released(), []);
 });
 
-// ДЗ8a без видим таб: скритите не чакат `attached` на видим по новия път — detach по стария веднага.
+// Без видим таб: скритите не чакат `attached` на видим по новия път — detach по стария веднага.
 test('relay → LAN без видим таб: скритите получават detach по relay-а, при връщане — един attach по LAN', async (t) => {
   const c = await connect(t, { target: lanMock, path: 'lan' });
   await c.open('content-shell-main');
@@ -266,7 +266,7 @@ test('relay → LAN без видим таб: скритите получава�
   assert.equal(c.lanFrames(back, 'detach').length, 0);
 });
 
-// КЛ8: Enter на реда чака 150 ms; ако дотогава табът е откачен (`detached`), Enter не тръгва —
+// Enter на реда чака 150 ms; ако дотогава табът е откачен (`detached`), Enter не тръгва —
 // както на телефона, където `sendRaw` иска закачен терминал.
 test('Enter на реда не тръгва след detached на таба', async (t) => {
   const c = await connect(t, { lineEnterDelayMs: 300 });

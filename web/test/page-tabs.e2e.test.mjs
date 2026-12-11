@@ -46,10 +46,10 @@ e2e('„Размер по този екран“ сменя таба на Mac-а
   const [, cols, rows] = resized.exec(mock.log().slice(from));
   assert.notDeepEqual([Number(cols), Number(rows)], [120, 40]);
   // Потребителят вижда отговора на Mac-а, а второ натискане казва, че размерът вече е такъв.
-  // Отговорът на Mac-а носи и версията на Supacode там (УА6).
+  // Отговорът на Mac-а носи и версията на Supacode там.
   await waitFor(async () => (await toastText()) === `Mac-ът смени таба на ${cols} × ${rows} · Supacode 0.0.0-mock (1)`, 'съобщение за отговора');
   assert.equal(await page.locator('#host-name').getAttribute('title'), 'Supacode 0.0.0-mock (1)');
-  // Мрежата е сметната при 14 px; дошлият `size` вписва шрифта наново (ОП36): малко над 14 px.
+  // Мрежата е сметната при 14 px; дошлият `size` вписва шрифта наново: малко над 14 px.
   await waitFor(async () => (await rowCount()) === Number(rows), 'редовете на страницата са поисканите');
   await waitFor(async () => { const f = await fontPx(); return f >= 14 && f < 15; }, 'шрифтът е между 14 и 15 px');
   // Целият терминал влиза в мястото.
@@ -121,7 +121,7 @@ e2e('„агент чака“: известие при преход, когат
   await typeInTerminal('mock-busy');
 });
 
-// ---- живи терминали (ДЗ23): смяната на таб е без мрежа ----
+// ---- живи терминали: смяната на таб е без мрежа ----
 
 /** Има ли в лога на mock-а след `from` attach за този таб (по relay-а или по LAN). */
 const attachSince = (from, contentId) => new RegExp(`type: attach,.*"contentId":"${contentId}"`).test(mock.log().slice(from));

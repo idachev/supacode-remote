@@ -1,4 +1,4 @@
-// OSC 52 от програмата на Mac-а (УА4): какъв текст отива в clipboard-а на лаптопа.
+// OSC 52 от програмата на Mac-а: какъв текст отива в clipboard-а на лаптопа.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clipboardText } from '../public/osc52.js';

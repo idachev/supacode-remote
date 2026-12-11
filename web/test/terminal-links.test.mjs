@@ -40,7 +40,7 @@ test('isWebUrl пуска само http и https с host', () => {
   assert.equal(isWebUrl('file:///etc/hosts'), false);
   assert.equal(isWebUrl('https://'), false);
   assert.equal(isWebUrl(' https://relay.example.com'), false);
-  // Само userinfo или само порт не е host (F5).
+  // Само userinfo или само порт не е host.
   assert.equal(isWebUrl('http://user@/path'), false);
   assert.equal(isWebUrl('http://a@b@/x'), false);
   assert.equal(isWebUrl('http://:8080/x'), false);
