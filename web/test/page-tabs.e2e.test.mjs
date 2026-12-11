@@ -165,8 +165,11 @@ e2e('изходът на скрит таб стига до него', async () =
   const ready = join(await mkdtemp(join(tmpdir(), 'supacode-web-e2e-')), 'ready');
   await typeInTerminal(`clear; until [ -e ${ready} ]; do sleep 0.1; done; printf 'късно-%s\\n' A`);
   await openTab('codex review');
+  let sent = '';
+  app.host.on('message', (m) => { if (m.t === 'out' && m.contentId === 'content-claude') sent += Buffer.from(m.b64, 'base64'); });
   await writeFile(ready, '');
-  await pause(500);
+  await waitFor(() => sent.includes('късно-A'), 'изходът, пратен към страницата');
+  await pause(200);
   assert.ok(!(await screenText()).includes('късно-A'));
   await tab('claude').click();
   await waitFor(async () => (await screenText()).includes('късно-A'), 'изходът на A, докато беше скрит', 1_000);

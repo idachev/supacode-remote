@@ -82,11 +82,7 @@ class RelayClientTest {
 
   private fun next(): String = fromClient.poll(5, TimeUnit.SECONDS) ?: error("нищо от клиента")
 
-  private fun nextNotPing(): String {
-    var line = next()
-    while (line == "ping") line = next()
-    return line
-  }
+  private fun nextNotPing(): String = generateSequence { next() }.take(50).first { it != "ping" }
 
   private fun takeRequest() = server.takeRequest(5, TimeUnit.SECONDS)!!
 

@@ -58,7 +58,7 @@ async function launchMock({ lan = true, key = 'test-key', env = {} }) {
     connectionKey: `http://127.0.0.1:${port}/${key}`,
     settings: { baseUrl: `http://127.0.0.1:${port}`, apiKey: key },
     stop: () => new Promise((r) => {
-      if (proc.exitCode !== null) return r();
+      if (proc.exitCode !== null || proc.signalCode !== null) return r();
       proc.once('exit', r);
       proc.kill();
     }),

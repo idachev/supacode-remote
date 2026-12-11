@@ -10,6 +10,7 @@ import com.idachev.supacoderemote.settings.MemoryHostSelection
 import com.idachev.supacoderemote.settings.RelaySettings
 import com.idachev.supacoderemote.testing.FakeSockets
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -285,7 +286,7 @@ class RelayLanTest {
     lanServer.enqueue(MockResponse.Builder().code(404).build())
     val relay = client(lanRetryMs = 100)
     val seen: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    val collector = scope.launch {
+    val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
       relay.messages.collect { message ->
         if (message is Output) seen += String(Base64.getDecoder().decode(message.b64))
         if (message is ErrorReply) seen += message.message
