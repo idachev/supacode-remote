@@ -40,6 +40,12 @@ object TerminalKeys {
 
   /** Трие една дума назад от курсора. */
   const val CTRL_W = "\u0017"
+
+  // Историята на командите (readline, zsh, Claude Code): предишна, следваща и търсене назад.
+  const val CTRL_P = "\u0010"
+  const val CTRL_N = "\u000e"
+  const val CTRL_R = "\u0012"
+
   const val UP = "\u001b[A"
   const val DOWN = "\u001b[B"
   const val RIGHT = "\u001b[C"

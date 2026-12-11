@@ -49,7 +49,7 @@ in the fork.
   error), wakes a tab that was hidden on the Mac, and sends Ctrl+L to the terminal so a TUI
   redraws. A new tab opened from the client starts at the client's grid.
 - **Input bar and key rows** (rarer keys in a second row behind „⋯“): type a line and send it with Enter, or use the keys: the live keys toggle,
-  arrows, Esc, sticky Ctrl, ^C, ^L and Enter first; then Tab, ^D, ^X, ^K, ^U, ^W, „Изчисти“ (clears the phone's scrollback and sends Ctrl+L, the
+  arrows, Esc, Tab, sticky Ctrl, ^C, ^L and Enter first; then ^R, ^P, ^N (command history), ^D, ^X, ^K, ^U, ^W, „Изчисти“ (clears the phone's scrollback and sends Ctrl+L, the
   nearest thing to ⌘K on the Mac), PgUp, PgDn, Home, End, Enter, `!` and `/`. PgUp/PgDn go to the
   program (Claude Code scrolls its own history with them); separate buttons scroll the phone's
   own scrollback.

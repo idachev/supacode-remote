@@ -64,4 +64,14 @@ class TerminalBytesTest {
     assertEquals("\u0017", TerminalKeys.CTRL_W)
     assertEquals(TerminalKeys.control('w'), TerminalKeys.CTRL_W)
   }
+
+  @Test
+  fun `бутоните за историята на командите пращат същите байтове като Ctrl и P, N, R`() {
+    assertEquals("\u0010", TerminalKeys.CTRL_P)
+    assertEquals(TerminalKeys.control('p'), TerminalKeys.CTRL_P)
+    assertEquals("\u000e", TerminalKeys.CTRL_N)
+    assertEquals(TerminalKeys.control('n'), TerminalKeys.CTRL_N)
+    assertEquals("\u0012", TerminalKeys.CTRL_R)
+    assertEquals(TerminalKeys.control('r'), TerminalKeys.CTRL_R)
+  }
 }

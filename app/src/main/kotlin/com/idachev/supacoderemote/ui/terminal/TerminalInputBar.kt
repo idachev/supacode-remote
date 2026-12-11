@@ -232,7 +232,8 @@ private fun KeyRowLine(tag: String, content: @Composable () -> Unit) {
 }
 
 /**
- * Честите клавиши: прибиране, „Живи клавиши“, стрелките, Esc, Ctrl, ^C, ^L и Enter. Най-ползваните
+ * Честите клавиши: прибиране, „Живи клавиши“, стрелките, Esc, Tab (довършването), Ctrl, ^C, ^L и
+ * Enter. Най-ползваните
  * са най-вляво, за да се виждат и когато редът не влиза в екрана.
  */
 @Composable
@@ -249,6 +250,7 @@ private fun MainKeys(vm: TerminalViewModel, ctrlSticky: Boolean, liveKeys: Boole
   KeyButton("←") { vm.sendKey(TerminalKeys.LEFT) }
   KeyButton("→") { vm.sendKey(TerminalKeys.RIGHT) }
   KeyButton("Esc") { vm.sendKey(TerminalKeys.ESC) }
+  KeyButton("Tab") { vm.sendKey(TerminalKeys.TAB) }
   KeyButton("Ctrl", highlighted = ctrlSticky) { vm.toggleCtrl() }
   KeyButton("^C") { vm.sendKey(TerminalKeys.CTRL_C) }
   KeyButton("^L") { vm.sendKey(TerminalKeys.CTRL_L) }
@@ -256,12 +258,14 @@ private fun MainKeys(vm: TerminalViewModel, ctrlSticky: Boolean, liveKeys: Boole
 }
 
 /**
- * По-рядките клавиши, по групи: Tab, триене в реда, екран, Claude Code, страници към програмата,
- * историята на телефона, знаци. ^D е последен: в празен shell той затваря таба.
+ * По-рядките клавиши, по групи: историята на командите, триене в реда, екран, Claude Code,
+ * страници към програмата, историята на телефона, знаци. ^D е последен: в празен shell той затваря таба.
  */
 @Composable
 private fun MoreKeys(vm: TerminalViewModel) {
-  KeyButton("Tab") { vm.sendKey(TerminalKeys.TAB) }
+  KeyButton("^R") { vm.sendKey(TerminalKeys.CTRL_R) }
+  KeyButton("^P") { vm.sendKey(TerminalKeys.CTRL_P) }
+  KeyButton("^N") { vm.sendKey(TerminalKeys.CTRL_N) }
   KeyButton("^U") { vm.sendKey(TerminalKeys.CTRL_U) }
   KeyButton("^W") { vm.sendKey(TerminalKeys.CTRL_W) }
   KeyButton("^K") { vm.sendKey(TerminalKeys.CTRL_K) }
