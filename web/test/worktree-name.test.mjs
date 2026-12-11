@@ -2,35 +2,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existingNames, worktreeNameHint } from '../public/worktree-name.js';
 
-test('добро име няма подсказка; интервалите около него не пречат', () => {
-  assert.equal(worktreeNameHint('feature/x-1'), null);
-  assert.equal(worktreeNameHint('  fix-bug  '), null);
-  assert.equal(worktreeNameHint('поправка'), null);
-});
-
-test('празно име и интервали вътре', () => {
-  assert.equal(worktreeNameHint(''), 'Напиши име на branch');
-  assert.equal(worktreeNameHint('   '), 'Напиши име на branch');
-  assert.equal(worktreeNameHint('a b'), 'Без интервали в името');
-  assert.equal(worktreeNameHint('a\tb'), 'Без интервали в името');
-});
-
-test('правилата на git, които се проверяват тук', () => {
-  assert.match(worktreeNameHint('-x'), /„-“/);
-  assert.match(worktreeNameHint('a..b'), /„\.\.“/);
-  for (const bad of ['a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b']) assert.match(worktreeNameHint(bad), /Без знаците/, bad);
-  assert.match(worktreeNameHint('a/'), /завършва/);
-  assert.match(worktreeNameHint('a.lock'), /завършва/);
-});
-
-test('над 200 байта UTF-8; кирилицата е по 2 байта', () => {
-  assert.equal(worktreeNameHint('a'.repeat(200)), null);
-  assert.match(worktreeNameHint('a'.repeat(201)), /200 байта/);
-  assert.match(worktreeNameHint('я'.repeat(101)), /200 байта/);
-});
-
-test('съществуващо име или branch, без значение от главни букви', () => {
-  assert.match(worktreeNameHint('Feature-X', ['feature-x']), /Вече има/);
+test('добро име няма подсказка, а при лошо тя казва какво не е наред', () => {
+  // Интервалите около името не пречат, а кирилицата е по 2 байта.
+  for (const good of ['feature/x-1', '  fix-bug  ', 'поправка', 'a'.repeat(200)]) assert.equal(worktreeNameHint(good), null, good);
+  const cases = [
+    [['', '   '], /^Напиши име на branch$/],
+    [['a b', 'a\tb'], /^Без интервали в името$/],
+    [['-x'], /„-“/],
+    [['a..b'], /„\.\.“/],
+    [['a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b'], /^Без знаците/],
+    [['a/', 'a.lock'], /завършва/],
+    [['a'.repeat(201), 'я'.repeat(101)], /200 байта/],
+    [['Feature-X'], /^Вече има/],
+  ];
+  for (const [names, pattern] of cases) {
+    for (const name of names) assert.match(worktreeNameHint(name, ['feature-x']), pattern, name);
+  }
   assert.equal(worktreeNameHint('feature-y', ['feature-x']), null);
 });
 

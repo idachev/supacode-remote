@@ -36,27 +36,17 @@ class AwaitingTrackerTest {
   private fun started(vararg tabs: Pair<String, List<String>>) = tracker.update(repos(*tabs)).started.map { it.contentId }
 
   @Test
-  fun `известие само при прехода към awaitingInput`() {
+  fun `известие само при прехода към awaitingInput, а след излизане или изчезване — пак`() {
+    val waiting = "a" to listOf("awaitingInput")
     assertEquals(emptyList<String>(), started("a" to listOf("busy")))
-    assertEquals(listOf("a"), started("a" to listOf("awaitingInput")))
+    assertEquals(listOf("a"), started(waiting))
     // Същото състояние на следващия list: без второ известие.
-    assertEquals(emptyList<String>(), started("a" to listOf("awaitingInput")))
-    assertEquals(emptyList<String>(), started("a" to listOf("awaitingInput")))
-  }
+    repeat(2) { assertEquals(emptyList<String>(), started(waiting)) }
 
-  @Test
-  fun `след излизане от awaitingInput следващото чакане е ново известие`() {
-    started("a" to listOf("awaitingInput"))
-    val left = tracker.update(repos("a" to listOf("busy")))
-    assertEquals(listOf("a"), left.ended)
-    assertEquals(listOf("a"), started("a" to listOf("awaitingInput")))
-  }
-
-  @Test
-  fun `изчезнал таб се забравя`() {
-    started("a" to listOf("awaitingInput"))
-    assertEquals(listOf("a"), tracker.update(emptyList()).ended)
-    assertEquals(listOf("a"), started("a" to listOf("awaitingInput")))
+    assertEquals(listOf("a"), tracker.update(repos("a" to listOf("busy"))).ended)
+    assertEquals(listOf("a"), started(waiting))
+    assertEquals("изчезнал таб", listOf("a"), tracker.update(emptyList()).ended)
+    assertEquals(listOf("a"), started(waiting))
   }
 
   @Test

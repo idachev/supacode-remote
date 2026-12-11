@@ -1,60 +1,40 @@
-// Mock-ът с няколко Mac-а (`MOCK_LEGACY=1`): всеки Mac има свои табове. Нов таб на единия не
-// бива да се вижда в списъка на другия — там `attach` към него би върнал грешка.
-import { test, before, after } from 'node:test';
+// Mock-ът с няколко Mac-а (`MOCK_LEGACY=1`): „Home Mac“ и `default` — стар Supacode без `caps`.
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import WebSocket from 'ws';
-import { startMock } from './helpers/mock.mjs';
+import { LEGACY, startMock } from './helpers/mock.mjs';
+import { allTabs, allWorktrees, connect } from './helpers/mock-client.mjs';
 
 const HOME = '40be40be40be40be';
-const LEGACY = 'default';
+const OLD = 'default';
 
-let mock;
+const mock = await startMock(LEGACY);
+after(() => mock.stop());
 
-before(async () => {
-  mock = await startMock({ lan: false, env: { MOCK_SINGLE_HOST: '0', MOCK_OLD_RELAY: '0', MOCK_LEGACY: '1' } });
+const contentIds = async (c) => allTabs(await c.request({ t: 'list' })).map((tab) => tab.contentId);
+
+// Нов таб на единия Mac не бива да се вижда в списъка на другия: там `attach` към него би върнал
+// грешка.
+test('нов таб на единия Mac не е в списъка на другия, а attach работи само при своя Mac', async (t) => {
+  const home = await connect(t, mock, HOME);
+  const old = await connect(t, mock, OLD);
+  for (const [own, other] of [[old, home], [home, old]]) {
+    const [worktree] = allWorktrees(await own.request({ t: 'list' }));
+    const { contentId } = await own.request({ t: 'tab.new', worktreeId: worktree.id });
+    assert.ok((await contentIds(own)).includes(contentId));
+    assert.ok(!(await contentIds(other)).includes(contentId));
+    assert.equal((await own.request({ t: 'attach', contentId })).t, 'attached');
+    assert.equal((await other.request({ t: 'attach', contentId })).t, 'error');
+  }
 });
 
-after(() => mock?.stop());
-
-/** Клиент към един Mac: `request` праща съобщение с `id` и чака отговора със същото `id`. */
-async function connect(hostId) {
-  const ws = new WebSocket(`ws://127.0.0.1:${mock.port}/client?host=${hostId}`, { headers: { Authorization: `Bearer ${mock.key}` } });
-  const waiting = new Map();
-  ws.on('message', (data) => {
-    const msg = JSON.parse(data.toString());
-    waiting.get(msg.id)?.(msg);
-  });
-  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
-  let next = 0;
-  const request = (msg) => new Promise((resolve) => {
-    next += 1;
-    waiting.set(next, resolve);
-    ws.send(JSON.stringify({ ...msg, id: next }));
-  });
-  return { ws, request };
-}
-
-const contentIds = (list) => list.repos.flatMap((r) => r.worktrees.flatMap((w) => w.tabs.map((t) => t.contentId)));
-
-async function newTabOn(client) {
-  const list = await client.request({ t: 'list' });
-  const worktreeId = list.repos[0].worktrees[0].id;
-  return (await client.request({ t: 'tab.new', worktreeId })).contentId;
-}
-
-test('нов таб на единия Mac не е в списъка на другия, а attach работи само при своя Mac', async () => {
-  const home = await connect(HOME);
-  const legacy = await connect(LEGACY);
-  try {
-    for (const [own, other] of [[legacy, home], [home, legacy]]) {
-      const contentId = await newTabOn(own);
-      assert.ok(contentIds(await own.request({ t: 'list' })).includes(contentId));
-      assert.ok(!contentIds(await other.request({ t: 'list' })).includes(contentId));
-      assert.equal((await own.request({ t: 'attach', contentId })).t, 'attached');
-      assert.equal((await other.request({ t: 'attach', contentId })).t, 'error');
-    }
-  } finally {
-    home.ws.close();
-    legacy.ws.close();
-  }
+// Ревю F4: старият host не знае `paneId` и го пренебрегва, без да спира кадъра. КЛ13: и `busy`.
+test('старият host не праща layout и busy и пренебрегва paneId от грешен тип', async (t) => {
+  const c = await connect(t, mock, OLD);
+  const list = await c.request({ t: 'list' });
+  const [worktree] = allWorktrees(list);
+  assert.equal(worktree.layout, undefined);
+  const tabs = allTabs(list);
+  assert.ok(tabs.length > 0 && tabs.every((tab) => !Object.hasOwn(tab, 'busy')));
+  const reply = await c.request({ t: 'tab.new', worktreeId: worktree.id, paneId: 7 });
+  assert.equal(reply.t, 'tab.new');
 });

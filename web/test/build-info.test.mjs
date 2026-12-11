@@ -3,26 +3,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readBuildInfo } from '../src/build-info.mjs';
 
-const startedAt = new Date('2026-11-20T05:04:23Z');
+const startedAt = '2026-11-20T05:04:23.000Z';
 
-/** Фалшив `git`: отговорите по първия аргумент след `git`. */
-const git = (answers) => (_cmd, args) => {
-  const answer = answers[args[0]];
-  if (answer instanceof Error) throw answer;
-  return answer;
-};
-
-test('SHA и чисто дърво', () => {
-  const info = readBuildInfo({ cwd: '/x', exec: git({ 'rev-parse': 'abc1234\n', status: '' }), now: startedAt });
-  assert.deepEqual(info, { sha: 'abc1234', dirty: false, startedAt: '2026-11-20T05:04:23.000Z' });
+/** Информацията при тези отговори на `git`, по първия му аргумент. */
+const infoWith = (answers) => readBuildInfo({
+  cwd: '/x',
+  exec: (_cmd, args) => {
+    const answer = answers[args[0]];
+    if (answer instanceof Error) throw answer;
+    return answer;
+  },
+  now: new Date('2026-11-20T05:04:23Z'),
 });
 
-test('промени в проследените файлове се казват', () => {
-  const info = readBuildInfo({ cwd: '/x', exec: git({ 'rev-parse': 'abc1234\n', status: ' M web/src/x.mjs\n' }), now: startedAt });
-  assert.equal(info.dirty, true);
-});
-
-test('без git SHA няма, а сървърът пак тръгва', () => {
-  const info = readBuildInfo({ cwd: '/x', exec: git({ 'rev-parse': new Error('not a git repository'), status: new Error('x') }), now: startedAt });
-  assert.deepEqual(info, { sha: null, dirty: false, startedAt: '2026-11-20T05:04:23.000Z' });
+test('SHA и дали има промени в проследените файлове; без git сървърът пак тръгва', () => {
+  const sha = 'abc1234\n';
+  assert.deepEqual(infoWith({ 'rev-parse': sha, status: '' }), { sha: 'abc1234', dirty: false, startedAt });
+  assert.equal(infoWith({ 'rev-parse': sha, status: ' M web/src/x.mjs\n' }).dirty, true);
+  const noGit = infoWith({ 'rev-parse': new Error('not a git repository'), status: new Error('x') });
+  assert.deepEqual(noGit, { sha: null, dirty: false, startedAt });
 });

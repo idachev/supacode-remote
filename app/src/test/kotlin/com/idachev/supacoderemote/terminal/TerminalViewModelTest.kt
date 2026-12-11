@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModelStore
 import com.idachev.supacoderemote.Notices
 import com.idachev.supacoderemote.protocol.AttachRequest
 import com.idachev.supacoderemote.protocol.Attached
-import com.idachev.supacoderemote.protocol.ClientMessage
 import com.idachev.supacoderemote.protocol.DetachRequest
 import com.idachev.supacoderemote.protocol.Detached
 import com.idachev.supacoderemote.protocol.ErrorReply
@@ -17,13 +16,12 @@ import com.idachev.supacoderemote.protocol.SuggestRequest
 import com.idachev.supacoderemote.protocol.Suggestions
 import com.idachev.supacoderemote.protocol.TerminalBytes
 import com.idachev.supacoderemote.protocol.TerminalKeys
-import com.idachev.supacoderemote.relay.HostLink
+import com.idachev.supacoderemote.testing.FakeHostLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -36,257 +34,197 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TerminalViewModelTest {
 
-  private val dispatcher = StandardTestDispatcher()
-
-  private class FakeLink : HostLink {
-    override val messages = MutableSharedFlow<ServerMessage>(extraBufferCapacity = 64)
-    override val hostSession = MutableStateFlow<Int?>(null)
-    override val hostCaps = MutableStateFlow<Set<String>?>(null)
-    val sent = mutableListOf<ClientMessage>()
-    var up = true
-    private var id = 0
-
-    override fun send(message: ClientMessage): Boolean {
-      if (!up) return false
-      sent += message
-      return true
-    }
-
-    override fun nextId(): Int = ++id
-  }
-
-  private lateinit var link: FakeLink
-  private lateinit var store: ViewModelStore
-  private lateinit var vm: TerminalViewModel
+  private val dispatcher = StandardTestDispatcher().also { Dispatchers.setMain(it) }
+  private val link = FakeHostLink(session = null)
+  private val store = ViewModelStore()
+  private var overscrollToProgram = true
 
   /** Терминалът живее в пула; scope-ът му е на същия тестов dispatcher, както main. */
-  private lateinit var pool: TerminalPool
+  private val pool = newPool()
+  private val vm = newViewModel()
 
   private fun newPool(pauseCapBytes: Long = OutputPause.CAP_BYTES) =
     TerminalPool(link, Notices(), CoroutineScope(SupervisorJob() + dispatcher), pauseCapBytes = pauseCapBytes)
 
-  @Before
-  fun setUp() {
-    Dispatchers.setMain(dispatcher)
-    link = FakeLink()
-    store = ViewModelStore()
-    pool = newPool()
-    vm = TerminalViewModel(link, Notices(), "c1", pool, suggestTimeoutMs = 5_000, nowMs = { dispatcher.scheduler.currentTime })
-    store.put("vm", vm)
-  }
+  private fun newViewModel(contentId: String = "c1", pool: TerminalPool = this.pool) = TerminalViewModel(
+    link,
+    Notices(),
+    contentId,
+    pool,
+    suggestTimeoutMs = 5_000,
+    overscrollToProgram = { overscrollToProgram },
+    nowMs = { dispatcher.scheduler.currentTime },
+  ).also { store.put("vm ${store.keys().size}", it) }
 
   @After
-  fun tearDown() {
-    Dispatchers.resetMain()
-  }
+  fun tearDown() = Dispatchers.resetMain()
 
   private fun TestScope.emit(message: ServerMessage) {
     link.messages.tryEmit(message)
     runCurrent()
   }
 
-  private fun TestScope.collectCommands(): MutableList<TerminalCommand> {
+  private fun TestScope.setSession(session: Int?) {
+    link.hostSession.value = session
+    runCurrent()
+  }
+
+  private fun TestScope.collectCommands(screen: TerminalViewModel = vm): MutableList<TerminalCommand> {
     val out = mutableListOf<TerminalCommand>()
-    backgroundScope.launch { vm.commands.collect { out += it } }
+    backgroundScope.launch { screen.commands.collect { out += it } }
     runCurrent()
     return out
   }
 
+  /** Отворен екран на закачен терминал. [commands] съдържа само командите оттук нататък. */
+  private fun TestScope.attached(
+    screen: TerminalViewModel = vm,
+    commands: MutableList<TerminalCommand> = collectCommands(screen),
+  ): MutableList<TerminalCommand> {
+    setSession(1)
+    screen.onWebReady()
+    emit(Attached(1, "c1", 120, 40))
+    commands.clear()
+    return commands
+  }
+
+  private fun attaches(): Int = link.sent.count { it is AttachRequest }
+
   private fun inputs(): List<String> =
     link.sent.filterIsInstance<InputRequest>().map { TerminalBytes.decode(it.b64).decodeToString() }
 
-  @Test
-  fun `Копирай иска текста от страницата и не праща нищо към PTY-то`() = runTest(dispatcher) {
-    vm.onWebReady()
-    val commands = collectCommands()
-    vm.requestText()
-    runCurrent()
-    assertEquals(listOf<TerminalCommand>(TerminalCommand.RequestText), commands)
-    assertTrue(link.sent.none { it is InputRequest })
-  }
+  /** Входът от последното питане насам. */
+  private fun takeInputs(): List<String> = inputs().also { link.sent.clear() }
+
+  // ---- attach ----
 
   @Test
-  fun `attach тръгва, щом има и страница, и онлайн host`() = runTest(dispatcher) {
+  fun `attach тръгва, щом има и страница, и онлайн host, а attached, out и size стигат в ред`() = runTest(dispatcher) {
     runCurrent()
     vm.onWebReady()
-    assertTrue(link.sent.isEmpty())
-    link.hostSession.value = 1
-    runCurrent()
-    val attach = link.sent.single() as AttachRequest
-    assertEquals("c1", attach.contentId)
-    assertEquals(500, attach.scrollback)
+    val commands = collectCommands()
+    assertTrue("без host", link.sent.isEmpty())
+    setSession(1)
+    assertEquals(listOf(AttachRequest(1, "c1", scrollback = 500)), link.sent)
     assertEquals(AttachPhase.Attaching, vm.state.value.phase)
-  }
-
-  @Test
-  fun `attached дава точния размер, после out и size в ред`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    val commands = collectCommands()
     emit(Attached(1, "c1", 120, 40))
     emit(Output("c1", "aGk="))
     emit(Output("other", "eA=="))
+    emit(SizeChanged("c1", 120, 40))
+    emit(SizeChanged("c1", 120, 40))
     emit(SizeChanged("c1", 100, 30))
     assertEquals(
-      listOf(TerminalCommand.Init(120, 40), TerminalCommand.Write("aGk="), TerminalCommand.Resize(100, 30)),
+      "и `size` със същия размер преоразмерява страницата",
+      listOf(
+        TerminalCommand.Init(120, 40),
+        TerminalCommand.Write("aGk="),
+        TerminalCommand.Resize(120, 40),
+        TerminalCommand.Resize(120, 40),
+        TerminalCommand.Resize(100, 30),
+      ),
       commands,
     )
     assertEquals(AttachPhase.Attached(100, 30), vm.state.value.phase)
   }
 
-  @Test
-  fun `след като host-ът падне и се върне, attach се праща наново`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    link.hostSession.value = null
-    runCurrent()
-    assertEquals(AttachPhase.Waiting, vm.state.value.phase)
-    link.hostSession.value = 2
-    runCurrent()
-    assertEquals(2, link.sent.filterIsInstance<AttachRequest>().size)
-  }
-
-  @Test
-  fun `смяна на пътя LAN към relay без прекъсване пак прави attach`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    // RelayClient вдига сесията направо от 1 на 2, когато LAN падне, а relay-ът е горе.
-    link.hostSession.value = 2
-    runCurrent()
-    assertEquals(2, link.sent.filterIsInstance<AttachRequest>().size)
-  }
-
   /** КЛ2 (R23 на Mac клиента): вход тръгва чак след собствения `attached`, не след чужд `size`. */
   @Test
-  fun `size преди attached по новия път не пуска вход`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    link.hostSession.value = 2
-    runCurrent()
+  fun `нова сесия прави нов attach, а вход тръгва чак след неговия attached`() = runTest(dispatcher) {
+    attached()
+    setSession(null)
+    assertEquals(AttachPhase.Waiting, vm.state.value.phase)
+    setSession(2)
+    assertEquals("host-ът падна и се върна", 2, attaches())
+    emit(Attached(2, "c1", 120, 40))
+    // RelayClient вдига сесията направо с едно, когато LAN падне, а relay-ът е горе.
+    setSession(3)
+    assertEquals("смяна на пътя без прекъсване", 3, attaches())
     emit(SizeChanged("c1", 100, 30))
     assertEquals(AttachPhase.Attaching, vm.state.value.phase)
     vm.sendKey("y")
     assertEquals(emptyList<String>(), inputs())
-    emit(Attached(2, "c1", 100, 30))
+    emit(Attached(3, "c1", 100, 30))
     vm.sendKey("y")
     assertEquals(listOf("y"), inputs())
   }
 
   @Test
-  fun `size след detached не връща терминала на живо`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
+  fun `detached показва причината и след size, а „Свържи отново“ прави нов attach`() = runTest(dispatcher) {
+    attached()
     emit(Detached("c1", "session ended"))
+    assertEquals(AttachPhase.Detached("session ended"), vm.state.value.phase)
     emit(SizeChanged("c1", 100, 30))
     assertEquals(AttachPhase.Detached("session ended"), vm.state.value.phase)
-  }
-
-  @Test
-  fun `detached показва причината и „Свържи отново“ прави нов attach`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    emit(Detached("c1", "session ended"))
-    assertEquals(AttachPhase.Detached("session ended"), vm.state.value.phase)
     vm.reattach()
-    assertEquals(2, link.sent.filterIsInstance<AttachRequest>().size)
+    assertEquals(2, attaches())
   }
 
   @Test
-  fun `текстът отива с Enter, а клавишите — както са`() = runTest(dispatcher) {
-    link.hostSession.value = 1
+  fun `при затваряне на екрана се праща detach`() = runTest(dispatcher) {
     runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
+    store.clear()
+    assertEquals(DetachRequest("c1"), link.sent.last())
+  }
+
+  /** ДЗ19: скрит екран (друг отгоре, завъртане) не рисува. ДЗ17: връщането към таб е без мрежа. */
+  @Test
+  fun `с attach keep изходът на скрит екран чака, а затвореният остава жив в пула`() = runTest(dispatcher) {
+    link.hostCaps.value = setOf("attach.keep")
+    val commands = attached()
+    vm.onHidden()
+    emit(Output("c1", "aGk="))
+    assertTrue(commands.isEmpty())
+    vm.onShown()
+    runCurrent()
+    assertEquals(listOf<TerminalCommand>(TerminalCommand.Write("aGk=")), commands)
+    store.clear()
+    runCurrent()
+    assertEquals(listOf("c1"), pool.sessions.map { it.contentId })
+    val again = newViewModel()
+    runCurrent()
+    assertEquals(AttachPhase.Attached(120, 40), again.state.value.phase)
+    assertEquals(1, attaches())
+    assertTrue(link.sent.none { it is DetachRequest })
+  }
+
+  // ---- вход ----
+
+  @Test
+  fun `редът тръгва с отделен по-късен Enter, който нищо не изпреварва`() = runTest(dispatcher) {
+    setSession(1)
+    assertFalse("без attach", vm.sendLine("ls"))
+    assertTrue(inputs().isEmpty())
+    attached()
     assertTrue(vm.sendLine("echo здравей 👋"))
-    advanceUntilIdle()
-    vm.sendKey("\u0003")
-    assertEquals(listOf("echo здравей 👋", "\r", "\u0003"), inputs())
-  }
-
-  @Test
-  fun `Изчисти трие историята на телефона и праща Ctrl+L към програмата`() = runTest(dispatcher) {
-    link.hostSession.value = 1
     runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    val commands = collectCommands()
-    vm.clearTerminal()
-    runCurrent()
-    assertTrue(TerminalCommand.ClearHistory in commands)
-    assertEquals(listOf("\u000c"), inputs())
-  }
-
-  @Test
-  fun `Enter след текста от полето тръгва отделно и по-късно`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    assertTrue(vm.sendLine("hi"))
-    runCurrent()
-    assertEquals(listOf("hi"), inputs())
+    assertEquals(listOf("echo здравей 👋"), takeInputs())
     advanceTimeBy(TerminalViewModel.ENTER_DELAY_MS + 1)
-    assertEquals(listOf("hi", "\r"), inputs())
-  }
+    assertEquals(listOf("\r"), takeInputs())
 
-  @Test
-  fun `клавиш преди чакащия Enter не го изпреварва`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
     vm.sendLine("hi")
     vm.sendKey("\u0003")
     advanceUntilIdle()
-    assertEquals(listOf("hi", "\r", "\u0003"), inputs())
-  }
+    assertEquals("клавиш преди чакащия Enter", listOf("hi", "\r", "\u0003"), takeInputs())
 
-  @Test
-  fun `чакащ Enter тръгва при затваряне на екрана, преди detach`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
+    assertTrue(vm.sendLine(""))
+    assertEquals("празно поле — само Enter, веднага", listOf("\r"), takeInputs())
+
     vm.sendLine("hi")
     store.clear()
-    assertEquals(listOf("hi", "\r"), inputs())
+    assertEquals("затворен екран", listOf("hi", "\r"), inputs())
     assertEquals(DetachRequest("c1"), link.sent.last())
   }
 
   @Test
-  fun `празно поле праща само Enter веднага`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    assertTrue(vm.sendLine(""))
-    assertEquals(listOf("\r"), inputs())
-  }
-
-  @Test
-  fun `лепкавият Ctrl превръща следващата буква в control код веднъж`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
+  fun `лепкавият Ctrl превръща следващата буква в control код веднъж, и при живите клавиши`() = runTest(dispatcher) {
+    attached()
     vm.toggleCtrl()
     assertTrue(vm.consumeCtrl('c'))
     assertFalse(vm.state.value.ctrlSticky)
@@ -298,80 +236,121 @@ class TerminalViewModelTest {
     assertTrue(vm.state.value.ctrlSticky)
     vm.sendKey("\t")
     assertFalse(vm.state.value.ctrlSticky)
-    assertEquals(listOf("\u0003", "\u0004", "\t"), inputs())
-  }
+    assertEquals(listOf("\u0003", "\u0004", "\t"), takeInputs())
 
-  @Test
-  fun `живите клавиши минават през лепкавия Ctrl`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
     vm.setLiveKeys(true)
     assertTrue(vm.state.value.liveKeys)
     vm.sendLive("y")
     vm.toggleCtrl()
     vm.sendLive("c")
     vm.sendLive("ж\u007f\r")
-    assertEquals(listOf("y", "\u0003", "ж\u007f\r"), inputs())
+    assertEquals(listOf("y", "\u0003", "ж\u007f\r"), takeInputs())
   }
 
   @Test
-  fun `скрол отвъд историята иска скрол като от trackpad-а, само ако е включено`() = runTest(dispatcher) {
-    var enabled = true
-    val vm2 = TerminalViewModel(link, Notices(), "c1", pool, suggestTimeoutMs = 5_000, overscrollToProgram = { enabled })
-    store.put("vm2", vm2)
-    link.hostSession.value = 1
+  fun `Изчисти трие историята на телефона и праща Ctrl+L към програмата`() = runTest(dispatcher) {
+    val commands = attached()
+    vm.clearTerminal()
     runCurrent()
-    val commands = mutableListOf<TerminalCommand>()
-    backgroundScope.launch { vm2.commands.collect { commands += it } }
-    runCurrent()
-    vm2.onOverscroll(up = true)
-    runCurrent()
-    assertTrue("без attach — нищо", commands.none { it is TerminalCommand.Wheel })
-    vm2.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    vm2.onOverscroll(up = true)
-    vm2.onOverscroll(up = false)
-    enabled = false
-    vm2.onOverscroll(up = true)
-    runCurrent()
-    assertEquals(listOf(TerminalCommand.Wheel(true), TerminalCommand.Wheel(false)), commands.filterIsInstance<TerminalCommand.Wheel>())
-    assertTrue("PgUp / PgDn вече не се пращат", inputs().isEmpty())
+    assertTrue(TerminalCommand.ClearHistory in commands)
+    assertEquals(listOf("\u000c"), inputs())
   }
 
   @Test
-  fun `плаващите бутони искат скрол от страницата, а байтовете му отиват към PTY-то`() = runTest(dispatcher) {
-    link.hostSession.value = 1
+  fun `предложенията само се показват, а грешка или изтекло време спират чакането`() = runTest(dispatcher) {
+    fun suggest(): Int {
+      vm.suggest()
+      assertTrue(vm.state.value.suggesting)
+      return link.sent.filterIsInstance<SuggestRequest>().last().id
+    }
+    setSession(1)
+    emit(ErrorReply(suggest(), "claude failed"))
+    assertFalse("грешка", vm.state.value.suggesting)
+    suggest()
+    advanceTimeBy(5_001)
     runCurrent()
-    vm.onWebReady()
+    assertFalse("изтекло време", vm.state.value.suggesting)
+
+    attached()
+    emit(Suggestions(suggest(), "c1", listOf("git status", "/btw")))
+    assertFalse(vm.state.value.suggesting)
+    assertEquals(listOf("git status", "/btw"), vm.state.value.suggestions)
+    advanceUntilIdle()
+    assertTrue("никога не се пращат", inputs().isEmpty())
+    assertEquals(3, link.sent.count { it is SuggestRequest })
+  }
+
+  // ---- размер и ленти ----
+
+  @Test
+  fun `„Размер по този екран“ праща resize с мярката на страницата, а отказът я освобождава`() = runTest(dispatcher) {
+    vm.onGrid(64, 38)
+    assertTrue("без attach", link.sent.none { it is ResizeRequest })
+    val commands = attached()
+    vm.fitToScreen()
+    runCurrent()
+    assertTrue(TerminalCommand.MeasureGrid in commands)
+    vm.onGrid(64, 38)
+    assertEquals(ResizeRequest("c1", 64, 38), link.sent.last())
+
+    commands.clear()
+    emit(ErrorReply(null, "gone", code = ErrorReply.RESIZE_FAILED, contentId = "other"))
+    emit(ErrorReply(null, "boom", code = "brand_new", contentId = "c1"))
+    assertTrue("друг таб или друга грешка: $commands", commands.isEmpty())
+    emit(ErrorReply(null, "terminal not ready", code = ErrorReply.RESIZE_FAILED, contentId = "c1"))
+    assertEquals(listOf<TerminalCommand>(TerminalCommand.ResizeFailed), commands)
+    // Терминалът остава закачен със стария размер: грешката е само за размера.
+    assertEquals(AttachPhase.Attached(120, 40), vm.state.value.phase)
+  }
+
+  @Test
+  fun `лентите са скрити по подразбиране, показват се с бутоните и не минават към другия таб`() = runTest(dispatcher) {
+    val hidden = TerminalBars(topBar = false, input = false)
+    assertEquals(hidden, vm.state.value.bars)
+    vm.toggleTopBar()
+    assertEquals(hidden.copy(topBar = true), vm.state.value.bars)
+    vm.setInputShown(true)
+    assertEquals(TerminalBars(topBar = true, input = true), vm.state.value.bars)
+    assertEquals("следващият таб", hidden, newViewModel("c2").state.value.bars)
+    assertEquals(TerminalBars(topBar = true, input = true), vm.state.value.bars)
+    vm.toggleTopBar()
+    vm.setInputShown(false)
+    assertEquals(hidden, vm.state.value.bars)
+    runCurrent()
+    assertTrue("нищо към PTY-то", link.sent.isEmpty())
+  }
+
+  // ---- скрол и „Най-долу“ ----
+
+  @Test
+  fun `скролът отвъд историята и бутоните минават през страницата, а байтовете ѝ — към PTY-то`() = runTest(dispatcher) {
     val commands = collectCommands()
+    setSession(1)
+    vm.onWebReady()
+    vm.onOverscroll(up = true)
     vm.scrollWheel(up = true)
     vm.onWheelInput("")
-    assertTrue("без attach — нищо", commands.none { it is TerminalCommand.Wheel })
-    emit(Attached(1, "c1", 120, 40))
+    runCurrent()
+    assertTrue("без attach — нищо", commands.wheels().isEmpty())
+    attached(commands = commands)
+    vm.onOverscroll(up = true)
+    vm.onOverscroll(up = false)
     vm.scrollWheel(up = true)
     vm.scrollWheel(up = false)
+    overscrollToProgram = false
+    vm.onOverscroll(up = true)
+    runCurrent()
+    val upThenDown = listOf(TerminalCommand.Wheel(true), TerminalCommand.Wheel(false))
+    assertEquals(upThenDown + upThenDown, commands.wheels())
+    assertTrue("PgUp / PgDn вече не се пращат", inputs().isEmpty())
     vm.onWheelInput("\u001b[<64;61;21M")
     vm.onWheelInput("")
-    runCurrent()
-    assertEquals(listOf(TerminalCommand.Wheel(true), TerminalCommand.Wheel(false)), commands.filterIsInstance<TerminalCommand.Wheel>())
     assertEquals(listOf("\u001b[<64;61;21M"), inputs())
   }
 
   private val sgrDown = "\u001b[<65;61;21M"
 
-  private fun TestScope.attachedWithCommands(): MutableList<TerminalCommand> {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    val commands = collectCommands()
-    emit(Attached(1, "c1", 120, 40))
-    commands.clear()
-    return commands
-  }
-
-  private fun List<TerminalCommand>.jumpWheels() = filterIsInstance<TerminalCommand.Wheel>()
+  private fun List<TerminalCommand>.wheels() = filterIsInstance<TerminalCommand.Wheel>()
 
   /**
    * Страницата отговаря на всеки пакет с mouse report-и (програмата следи мишката), а
@@ -383,7 +362,7 @@ class TerminalViewModelTest {
       var seen = 0
       var reported = 0
       while (true) {
-        val wheels = commands.jumpWheels().size
+        val wheels = commands.wheels().size
         if (wheels > seen) {
           seen = wheels
           vm.onWheelInput(sgrDown)
@@ -395,22 +374,26 @@ class TerminalViewModelTest {
           reported = reports
           vm.onScreenSignature(minOf(reports, changingRounds))
         }
-        kotlinx.coroutines.delay(1)
+        delay(1)
       }
     }
   }
 
+  private fun TestScope.waitOutJump() {
+    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS + 1_000)
+    runCurrent()
+  }
+
   @Test
   fun `„Най-долу“ скролира, докато идват нови редове, и спира, щом екранът спре да се мени`() = runTest(dispatcher) {
-    val commands = attachedWithCommands()
+    val commands = attached()
     respondToWheels(commands, changingRounds = 7)
     vm.jumpToBottom()
     runCurrent()
     assertTrue(vm.state.value.jumping)
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS + 1_000)
-    runCurrent()
+    waitOutJump()
     assertEquals(TerminalCommand.ScrollToBottom, commands.first())
-    val wheels = commands.jumpWheels()
+    val wheels = commands.wheels()
     // 7 пакета с промяна и още няколко, докато изтече времето без нови редове.
     assertTrue("пакети: ${wheels.size}", wheels.size in 9..13)
     assertTrue(wheels.all { !it.up && it.lines == TerminalViewModel.JUMP_LINES && it.programOnly })
@@ -420,153 +403,82 @@ class TerminalViewModelTest {
 
   @Test
   fun `„Най-долу“ при агент, който пише нови редове, спира на тавана`() = runTest(dispatcher) {
-    val commands = attachedWithCommands()
+    val commands = attached()
     respondToWheels(commands)
     vm.jumpToBottom()
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS + 1_000)
-    runCurrent()
-    val atCap = commands.jumpWheels().size
+    waitOutJump()
+    val atCap = commands.wheels().size
     assertTrue("пакетите текат до тавана: $atCap", atCap > 50)
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS)
-    runCurrent()
-    assertEquals(atCap, commands.jumpWheels().size)
+    waitOutJump()
+    assertEquals(atCap, commands.wheels().size)
     assertFalse(vm.state.value.jumping)
-  }
-
-  @Test
-  fun `второ докосване на „Най-долу“ го спира`() = runTest(dispatcher) {
-    val commands = attachedWithCommands()
-    respondToWheels(commands)
-    vm.jumpToBottom()
-    advanceTimeBy(TerminalViewModel.JUMP_EVERY_MS * 5)
-    runCurrent()
-    vm.jumpToBottom()
-    runCurrent()
-    assertFalse(vm.state.value.jumping)
-    val stopped = commands.jumpWheels().size
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS)
-    runCurrent()
-    assertEquals(stopped, commands.jumpWheels().size)
   }
 
   @Test
   fun `„Най-долу“ спира след първия пакет, ако програмата не следи мишката`() = runTest(dispatcher) {
-    val commands = attachedWithCommands()
+    val commands = attached()
     vm.jumpToBottom()
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS + 1_000)
-    runCurrent()
+    waitOutJump()
     assertEquals(listOf(TerminalCommand.ScrollToBottom), commands.filter { it !is TerminalCommand.Wheel })
-    assertEquals(1, commands.jumpWheels().size)
+    assertEquals(1, commands.wheels().size)
     assertTrue(inputs().isEmpty())
   }
 
   @Test
-  fun `„Най-долу“ спира при вход от потребителя, а редът пак тръгва`() = runTest(dispatcher) {
-    val commands = attachedWithCommands()
-    respondToWheels(commands)
-    vm.jumpToBottom()
-    advanceTimeBy(TerminalViewModel.JUMP_EVERY_MS * 3)
-    runCurrent()
-    val before = commands.jumpWheels().size
-    assertTrue(before >= 2)
-    vm.sendKey("q")
-    vm.onWheelInput(sgrDown)
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS)
-    runCurrent()
-    assertEquals(before, commands.jumpWheels().size)
-    assertTrue("q" in inputs())
-    assertFalse(vm.state.value.jumping)
-  }
-
-  @Test
-  fun `„Най-долу“ спира при detached и при паднала връзка`() = runTest(dispatcher) {
-    val commands = attachedWithCommands()
-    vm.jumpToBottom()
-    runCurrent()
-    vm.onWheelInput(sgrDown)
-    emit(Detached("c1", "край"))
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS)
-    runCurrent()
-    assertEquals(1, commands.jumpWheels().size)
-
-    emit(Attached(2, "c1", 120, 40))
-    commands.clear()
-    vm.jumpToBottom()
-    runCurrent()
-    vm.onWheelInput(sgrDown)
-    link.hostSession.value = null
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS)
-    runCurrent()
-    assertEquals(1, commands.jumpWheels().size)
-  }
-
-  /** АЦ1: под „Настройка“ или при завъртане табът е скрит — скролът към програмата спира. */
-  @Test
-  fun `скрит екран спира „Най-долу“`() = runTest(dispatcher) {
+  fun `„Най-долу“ спира при второ докосване, вход, detached, паднала връзка и скрит екран`() = runTest(dispatcher) {
     link.hostCaps.value = setOf("attach.keep")
-    val commands = attachedWithCommands()
-    vm.jumpToBottom()
-    runCurrent()
-    assertTrue(vm.state.value.jumping)
-    vm.onWheelInput(sgrDown)
-    vm.onHidden()
-    runCurrent()
-    // Веднага, не чак когато страницата спре да отговаря.
-    assertFalse(vm.state.value.jumping)
-    advanceTimeBy(TerminalViewModel.JUMP_MAX_MS)
-    runCurrent()
-    assertEquals(1, commands.jumpWheels().size)
+    val commands = attached()
+    respondToWheels(commands)
+
+    fun assertStops(reason: String, stop: () -> Unit) {
+      val start = commands.wheels().size
+      vm.jumpToBottom()
+      advanceTimeBy(TerminalViewModel.JUMP_EVERY_MS * 3)
+      runCurrent()
+      val before = commands.wheels().size
+      assertTrue("$reason: тръгнал е", vm.state.value.jumping && before >= start + 2)
+      stop()
+      runCurrent()
+      // Веднага, не чак когато страницата спре да отговаря.
+      assertFalse(reason, vm.state.value.jumping)
+      waitOutJump()
+      assertEquals(reason, before, commands.wheels().size)
+    }
+
+    assertStops("второ докосване") { vm.jumpToBottom() }
+    assertStops("вход") {
+      vm.sendKey("q")
+      // Закъснял отговор на страницата не го пуска пак.
+      vm.onWheelInput(sgrDown)
+    }
+    assertTrue("редът пак тръгва", "q" in inputs())
+    assertStops("detached") { emit(Detached("c1", "край")) }
+    emit(Attached(2, "c1", 120, 40))
+    assertStops("паднала връзка") { link.hostSession.value = null }
+    setSession(2)
+    emit(Attached(3, "c1", 120, 40))
+    // АЦ1: под „Настройка“ или при завъртане табът е скрит.
+    assertStops("скрит екран") { vm.onHidden() }
   }
 
-  @Test
-  fun `без attach нищо не се пише`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    assertFalse(vm.sendLine("ls"))
-    assertTrue(inputs().isEmpty())
-  }
+  // ---- маркиране и „Пауза“ ----
+
+  private val marked = TerminalSelection(Cell(1, 0), Cell(4, 0), cols = 10, rows = 3)
 
   @Test
-  fun `предложенията само се показват и никога не се пращат`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    vm.suggest()
-    val request = link.sent.filterIsInstance<SuggestRequest>().single()
-    assertTrue(vm.state.value.suggesting)
-    emit(Suggestions(request.id, "c1", listOf("git status", "/btw")))
-    assertFalse(vm.state.value.suggesting)
-    assertEquals(listOf("git status", "/btw"), vm.state.value.suggestions)
-    advanceUntilIdle()
-    assertTrue(inputs().isEmpty())
-  }
-
-  @Test
-  fun `грешка или изтекло време спират чакането на предложения`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.suggest()
-    val first = link.sent.filterIsInstance<SuggestRequest>().single()
-    emit(ErrorReply(first.id, "claude failed"))
-    assertFalse(vm.state.value.suggesting)
-    vm.suggest()
-    assertTrue(vm.state.value.suggesting)
-    advanceTimeBy(5_001)
-    runCurrent()
-    assertFalse(vm.state.value.suggesting)
-  }
-
-  @Test
-  fun `маркираното се нагласява с ◀ ▶ и страницата показва точно него`() = runTest(dispatcher) {
+  fun `маркираното се нагласява с ◀ ▶, страницата показва точно него, а Копирай и Отказ го махат`() = runTest(dispatcher) {
     vm.onWebReady()
     val commands = collectCommands()
+    vm.moveSelectionEnd(1)
+    vm.copySelection()
+    runCurrent()
+    assertTrue("без маркирано", commands.isEmpty())
+
     vm.onSelection(TerminalSelection(Cell(9, 1), Cell(2, 2), cols = 10, rows = 3))
     vm.moveSelectionStart(1)
     vm.moveSelectionEnd(1)
     runCurrent()
-    val shown = TerminalSelection(Cell(0, 2), Cell(3, 2), cols = 10, rows = 3)
-    assertEquals(shown, vm.state.value.selection)
+    assertEquals(TerminalSelection(Cell(0, 2), Cell(3, 2), cols = 10, rows = 3), vm.state.value.selection)
     assertEquals(
       listOf<TerminalCommand>(
         TerminalCommand.Select(Cell(0, 2), Cell(2, 2)),
@@ -574,41 +486,30 @@ class TerminalViewModelTest {
       ),
       commands,
     )
-    assertTrue(link.sent.none { it is InputRequest })
-  }
 
-  @Test
-  fun `крачка в стената не праща нищо към страницата`() = runTest(dispatcher) {
-    vm.onWebReady()
-    val commands = collectCommands()
+    commands.clear()
     vm.onSelection(TerminalSelection(Cell(0, 0), Cell(0, 0), cols = 10, rows = 3))
     vm.moveSelectionStart(-1)
     vm.moveSelectionStart(1)
     vm.moveSelectionEnd(-1)
     runCurrent()
-    assertTrue(commands.isEmpty())
-  }
+    assertTrue("крачка в стената", commands.isEmpty())
 
-  @Test
-  fun `Копирай и Отказ махат лентата, а без маркирано ◀ ▶ не правят нищо`() = runTest(dispatcher) {
-    vm.onWebReady()
-    val commands = collectCommands()
-    vm.moveSelectionEnd(1)
+    vm.onSelection(marked)
     vm.copySelection()
     runCurrent()
-    assertTrue(commands.isEmpty())
-    vm.onSelection(TerminalSelection(Cell(1, 0), Cell(4, 0), cols = 10, rows = 3))
-    vm.copySelection()
-    runCurrent()
-    assertEquals(null, vm.state.value.selection)
-    vm.onSelection(TerminalSelection(Cell(1, 0), Cell(4, 0), cols = 10, rows = 3))
+    assertNull(vm.state.value.selection)
+    vm.onSelection(marked)
     vm.clearSelection()
     runCurrent()
-    assertEquals(null, vm.state.value.selection)
-    assertEquals(listOf(TerminalCommand.CopySelection, TerminalCommand.ClearSelection), commands)
-    vm.onSelection(TerminalSelection(Cell(1, 0), Cell(4, 0), cols = 10, rows = 3))
-    vm.onSelection(null)
-    assertEquals(null, vm.state.value.selection)
+    assertNull(vm.state.value.selection)
+    vm.requestText()
+    runCurrent()
+    assertEquals(
+      listOf(TerminalCommand.CopySelection, TerminalCommand.ClearSelection, TerminalCommand.RequestText),
+      commands,
+    )
+    assertTrue("нищо към PTY-то", link.sent.none { it is InputRequest })
   }
 
   @Test
@@ -632,25 +533,21 @@ class TerminalViewModelTest {
     )
     // Изрязано изцяло: лентата изчезва.
     vm.onSelection(null)
-    assertEquals(null, vm.state.value.selection)
-  }
-
-  private val oneCell = TerminalSelection(Cell(1, 0), Cell(4, 0), cols = 10, rows = 3)
-
-  private fun TestScope.attached(): MutableList<TerminalCommand> {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    val commands = collectCommands()
-    emit(Attached(1, "c1", 10, 3))
-    commands.clear()
-    return commands
+    assertNull(vm.state.value.selection)
   }
 
   @Test
-  fun `при маркирано изходът чака и след Копирай се пише по ред`() = runTest(dispatcher) {
+  fun `при маркирано изходът чака и се пише по ред след Копирай, вход, size или изчезнало маркирано`() = runTest(dispatcher) {
     val commands = attached()
-    vm.onSelection(oneCell)
+
+    fun assertFlushed(reason: String, vararg expected: TerminalCommand) {
+      assertEquals(reason, expected.toList(), commands)
+      assertNull(reason, vm.state.value.selection)
+      assertNull(reason, vm.state.value.pausedBytes)
+      commands.clear()
+    }
+
+    vm.onSelection(marked)
     assertEquals(0L, vm.state.value.pausedBytes)
     emit(Output("c1", "aGk="))
     emit(Output("c1", "eA=="))
@@ -660,35 +557,35 @@ class TerminalViewModelTest {
     assertEquals(3L, vm.state.value.pausedBytes)
     vm.copySelection()
     runCurrent()
-    assertEquals(
-      listOf(TerminalCommand.CopySelection, TerminalCommand.Write("aGk="), TerminalCommand.Write("eA==")),
-      commands,
-    )
-    assertEquals(null, vm.state.value.pausedBytes)
+    assertFlushed("Копирай", TerminalCommand.CopySelection, TerminalCommand.Write("aGk="), TerminalCommand.Write("eA=="))
     emit(Output("c1", "YWJj"))
-    assertEquals(TerminalCommand.Write("YWJj"), commands.last())
-  }
+    assertFlushed("без пауза", TerminalCommand.Write("YWJj"))
 
-  @Test
-  fun `вход по време на пауза първо пише чакащото и отменя маркираното`() = runTest(dispatcher) {
-    val commands = attached()
-    vm.onSelection(oneCell)
+    vm.onSelection(marked)
     emit(Output("c1", "aGk="))
     vm.sendKey(TerminalKeys.PAGE_UP)
     runCurrent()
-    assertEquals(listOf(TerminalCommand.ClearSelection, TerminalCommand.Write("aGk=")), commands)
-    assertEquals(null, vm.state.value.selection)
-    assertEquals(null, vm.state.value.pausedBytes)
+    assertFlushed("вход", TerminalCommand.ClearSelection, TerminalCommand.Write("aGk="))
     assertEquals(listOf(TerminalKeys.PAGE_UP), inputs())
+
+    vm.onSelection(marked)
+    emit(Output("c1", "aGk="))
+    emit(SizeChanged("c1", 12, 4))
+    assertFlushed("size", TerminalCommand.ClearSelection, TerminalCommand.Write("aGk="), TerminalCommand.Resize(12, 4))
+
+    vm.onSelection(marked)
+    emit(Output("c1", "aGk="))
+    vm.onSelection(null)
+    runCurrent()
+    assertFlushed("изчезнало в страницата", TerminalCommand.Write("aGk="))
   }
 
   @Test
   fun `над тавана паузата спира сама и маркираното се отменя`() = runTest(dispatcher) {
     store.clear()
-    vm = TerminalViewModel(link, Notices(), "c1", newPool(pauseCapBytes = 3), suggestTimeoutMs = 5_000)
-    store = ViewModelStore().also { it.put("vm", vm) }
-    val commands = attached()
-    vm.onSelection(oneCell)
+    val small = newViewModel(pool = newPool(pauseCapBytes = 3))
+    val commands = attached(small)
+    small.onSelection(marked)
     emit(Output("c1", "YWJj"))
     assertTrue(commands.isEmpty())
     emit(Output("c1", "eA=="))
@@ -696,168 +593,7 @@ class TerminalViewModelTest {
       listOf(TerminalCommand.ClearSelection, TerminalCommand.Write("YWJj"), TerminalCommand.Write("eA==")),
       commands,
     )
-    assertEquals(null, vm.state.value.selection)
-    assertEquals(null, vm.state.value.pausedBytes)
-  }
-
-  @Test
-  fun `size по време на пауза първо пише чакащото, после преоразмерява`() = runTest(dispatcher) {
-    val commands = attached()
-    vm.onSelection(oneCell)
-    emit(Output("c1", "aGk="))
-    emit(SizeChanged("c1", 12, 4))
-    assertEquals(
-      listOf(TerminalCommand.ClearSelection, TerminalCommand.Write("aGk="), TerminalCommand.Resize(12, 4)),
-      commands,
-    )
-    assertEquals(null, vm.state.value.selection)
-  }
-
-  @Test
-  fun `изчезнало маркирано в страницата пуска чакащото`() = runTest(dispatcher) {
-    val commands = attached()
-    vm.onSelection(oneCell)
-    emit(Output("c1", "aGk="))
-    vm.onSelection(null)
-    runCurrent()
-    assertEquals(listOf<TerminalCommand>(TerminalCommand.Write("aGk=")), commands)
-  }
-
-  @Test
-  fun `при затваряне на екрана се праща detach`() = runTest(dispatcher) {
-    runCurrent()
-    store.clear()
-    assertEquals(DetachRequest("c1"), link.sent.last())
-  }
-
-  /** ДЗ17: с attach.keep терминалът остава жив в пула — връщането към таба е без мрежа. */
-  @Test
-  fun `с attach keep затварянето на екрана не праща detach`() = runTest(dispatcher) {
-    link.hostCaps.value = setOf("attach.keep")
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    emit(Attached(1, "c1", 120, 40))
-    store.clear()
-    runCurrent()
-    assertTrue(link.sent.none { it is DetachRequest })
-    assertEquals(listOf("c1"), pool.sessions.map { it.contentId })
-    // Нов екран на същия таб: същият терминал, без attach, вече закачен.
-    val again = TerminalViewModel(link, Notices(), "c1", pool)
-    store = ViewModelStore().also { it.put("vm", again) }
-    runCurrent()
-    assertEquals(1, link.sent.count { it is AttachRequest })
-    assertEquals(AttachPhase.Attached(120, 40), again.state.value.phase)
-  }
-
-  /** ДЗ19: екранът е скрит (друг екран отгоре, завъртане) — изходът чака и идва при показване. */
-  @Test
-  fun `скрит екран не рисува, а при показване изходът идва наведнъж`() = runTest(dispatcher) {
-    link.hostCaps.value = setOf("attach.keep")
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    val commands = collectCommands()
-    emit(Attached(1, "c1", 120, 40))
-    commands.clear()
-    vm.onHidden()
-    emit(Output("c1", "aGk="))
-    assertTrue(commands.isEmpty())
-    vm.onShown()
-    runCurrent()
-    assertEquals(listOf<TerminalCommand>(TerminalCommand.Write("aGk=")), commands)
-    assertEquals(1, link.sent.count { it is AttachRequest })
-    assertTrue(link.sent.none { it is DetachRequest })
-  }
-
-  @Test
-  fun `по подразбиране двете ленти са скрити и терминалът е на цял екран`() {
-    assertEquals(TerminalBars(topBar = false, input = false), vm.state.value.bars)
-  }
-
-  @Test
-  fun `бутоните показват и скриват лентите, без да пращат нищо към PTY-то`() = runTest(dispatcher) {
-    vm.toggleTopBar()
-    assertTrue(vm.state.value.bars.topBar)
-    vm.setInputShown(true)
-    assertTrue(vm.state.value.bars.input)
-    vm.toggleTopBar()
-    vm.setInputShown(false)
-    assertEquals(TerminalBars(), vm.state.value.bars)
-    runCurrent()
-    assertTrue(link.sent.isEmpty())
-  }
-
-  @Test
-  fun `следващият таб тръгва със скрити ленти, дори предишният да е оставен с показани`() {
-    val first = TerminalViewModel(link, Notices(), "c1", pool)
-    store.put("first", first)
-    first.toggleTopBar()
-    first.setInputShown(true)
-    val second = TerminalViewModel(link, Notices(), "c2", pool)
-    store.put("second", second)
-    assertEquals(TerminalBars(topBar = false, input = false), second.state.value.bars)
-    assertEquals(TerminalBars(topBar = true, input = true), first.state.value.bars)
-  }
-
-  @Test
-  fun `Размер по този екран пита страницата и праща resize с нейния размер`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    val commands = collectCommands()
-    emit(Attached(1, "c1", 120, 40))
-    vm.fitToScreen()
-    runCurrent()
-    assertTrue(TerminalCommand.MeasureGrid in commands)
-    vm.onGrid(64, 38)
-    assertEquals(ResizeRequest("c1", 64, 38), link.sent.last())
-  }
-
-  @Test
-  fun `без attach размерът от страницата не тръгва`() = runTest(dispatcher) {
-    vm.onGrid(64, 38)
-    assertTrue(link.sent.none { it is ResizeRequest })
-  }
-
-  @Test
-  fun `size със същия размер пак преоразмерява страницата`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    val commands = collectCommands()
-    emit(Attached(1, "c1", 120, 40))
-    emit(SizeChanged("c1", 120, 40))
-    emit(SizeChanged("c1", 120, 40))
-    assertEquals(
-      listOf(TerminalCommand.Init(120, 40), TerminalCommand.Resize(120, 40), TerminalCommand.Resize(120, 40)),
-      commands,
-    )
-  }
-
-  @Test
-  fun `resize_failed за този таб освобождава чакащия размер в страницата`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    val commands = collectCommands()
-    emit(Attached(1, "c1", 120, 40))
-    vm.onGrid(64, 38)
-    emit(ErrorReply(null, "terminal not ready", code = ErrorReply.RESIZE_FAILED, contentId = "c1"))
-    assertEquals(listOf(TerminalCommand.Init(120, 40), TerminalCommand.ResizeFailed), commands)
-    // Терминалът остава закачен със стария размер: грешката е само за размера.
-    assertEquals(AttachPhase.Attached(120, 40), vm.state.value.phase)
-  }
-
-  @Test
-  fun `resize_failed за друг таб или друга грешка не пипа размера`() = runTest(dispatcher) {
-    link.hostSession.value = 1
-    runCurrent()
-    vm.onWebReady()
-    val commands = collectCommands()
-    emit(Attached(1, "c1", 120, 40))
-    emit(ErrorReply(null, "gone", code = ErrorReply.RESIZE_FAILED, contentId = "other"))
-    emit(ErrorReply(null, "boom", code = "brand_new", contentId = "c1"))
-    assertEquals(listOf<TerminalCommand>(TerminalCommand.Init(120, 40)), commands)
+    assertNull(small.state.value.selection)
+    assertNull(small.state.value.pausedBytes)
   }
 }

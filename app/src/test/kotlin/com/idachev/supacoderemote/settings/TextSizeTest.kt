@@ -5,23 +5,12 @@ import org.junit.Test
 
 class TextSizeTest {
   @Test
-  fun `по подразбиране е по ширина`() {
+  fun `размерът е от 7 до 16 px, а по подразбиране и при непознат — по ширина`() {
     assertEquals(0, TextSize.FIT)
-    assertEquals(TextSize.FIT, TextSize.sanitize(TextSize.FIT))
-    assertEquals("По ширина", TextSize.label(TextSize.FIT))
-  }
-
-  @Test
-  fun `фиксираните размери от 7 до 16 px остават`() {
     for (px in 7..16) assertEquals(px, TextSize.sanitize(px))
+    for (px in listOf(TextSize.FIT, 6, 17, -3)) assertEquals("$px", TextSize.FIT, TextSize.sanitize(px))
     assertEquals("12 px", TextSize.label(12))
-  }
-
-  @Test
-  fun `непознат размер е по ширина`() {
-    assertEquals(TextSize.FIT, TextSize.sanitize(6))
-    assertEquals(TextSize.FIT, TextSize.sanitize(17))
-    assertEquals(TextSize.FIT, TextSize.sanitize(-3))
+    assertEquals("По ширина", TextSize.label(TextSize.FIT))
     assertEquals("По ширина", TextSize.label(40))
   }
 }

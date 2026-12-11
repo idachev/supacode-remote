@@ -10,24 +10,18 @@ class TerminalSelectionTest {
   private fun sel(sc: Int, sr: Int, ec: Int, er: Int) = TerminalSelection(Cell(sc, sr), Cell(ec, er), 10, 5)
 
   @Test
-  fun `началото и краят се местят с по една клетка`() {
+  fun `началото и краят се местят с по една клетка, и през края на реда, но не извън буфера`() {
     val s = sel(3, 1, 6, 1)
     assertEquals(Cell(2, 1), s.moveStart(-1).start)
     assertEquals(Cell(4, 1), s.moveStart(1).start)
     assertEquals(Cell(5, 1), s.moveEnd(-1).end)
     assertEquals(Cell(7, 1), s.moveEnd(1).end)
-  }
 
-  @Test
-  fun `крачка през края на реда минава на съседния ред`() {
     assertEquals(Cell(9, 1), sel(0, 2, 5, 3).moveStart(-1).start)
     assertEquals(Cell(0, 3), sel(0, 2, 9, 2).moveEnd(1).end)
     assertEquals(Cell(0, 3), sel(9, 2, 5, 3).moveStart(1).start)
     assertEquals(Cell(9, 2), sel(0, 2, 0, 3).moveEnd(-1).end)
-  }
 
-  @Test
-  fun `не излиза извън буфера`() {
     assertEquals(Cell(0, 0), sel(0, 0, 4, 0).moveStart(-1).start)
     assertEquals(Cell(9, 4), sel(0, 3, 9, 4).moveEnd(1).end)
   }

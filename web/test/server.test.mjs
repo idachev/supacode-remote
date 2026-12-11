@@ -1,85 +1,75 @@
 // Локалният сървър: проверките на Host и Origin, „Настройка“ и втората страница.
-import { test, before, after } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import WebSocket from 'ws';
 import { createServer } from '../src/http-server.mjs';
-import { startMock, waitFor } from './helpers/mock.mjs';
+import { b64, pause, startMock, waitFor } from './helpers/mock.mjs';
+import { pageSocket } from './helpers/page-socket.mjs';
 
-let mock;
-let app;
-let port;
-let configDir;
-
-before(async () => {
-  mock = await startMock();
-  configDir = await mkdtemp(join(tmpdir(), 'supacode-web-'));
-  app = createServer({ port: 0, configDir, build: { sha: 'abc1234', dirty: false, startedAt: '2026-11-20T05:04:23.000Z' } });
-  port = await app.listen();
-});
+const mock = await startMock();
+const configDir = await mkdtemp(join(tmpdir(), 'supacode-web-'));
+const build = { sha: 'abc1234', dirty: false, startedAt: '2026-11-20T05:04:23.000Z' };
+const app = createServer({ port: 0, configDir, build });
+const port = await app.listen();
 after(async () => {
-  await app?.close();
-  await mock?.stop();
+  await app.close();
+  await mock.stop();
 });
 
-function get(path, headers = {}) {
+function status(path, host) {
   return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path, headers }, (res) => {
-      let body = '';
-      res.on('data', (d) => { body += d; });
-      res.on('end', () => resolve({ status: res.statusCode, body }));
+    http.get({ host: '127.0.0.1', port, path, headers: { Host: `${host}:${port}` } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
     }).on('error', reject);
   });
 }
 
-/** Страница: WebSocket към /ws и всичко, което е получила. */
-function page({ origin = `http://localhost:${port}`, host = `localhost:${port}` } = {}) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { Origin: origin, Host: host } });
-  const got = [];
-  ws.on('message', (d) => got.push(JSON.parse(d.toString())));
-  const opened = new Promise((resolve, reject) => {
-    ws.on('open', () => resolve(true));
-    ws.on('unexpected-response', (_req, res) => resolve(res.statusCode));
-    ws.on('error', reject);
-  });
-  return { ws, got, opened, send: (m) => ws.send(JSON.stringify(m)), last: (t) => got.filter((m) => m.t === t).at(-1) };
-}
-
-test('страницата и xterm.js се дават само за localhost', async () => {
-  assert.equal((await get('/', { Host: `localhost:${port}` })).status, 200);
-  assert.equal((await get('/vendor/xterm.js', { Host: `127.0.0.1:${port}` })).status, 200);
-  assert.equal((await get('/', { Host: `evil.example.com:${port}` })).status, 403);
-  assert.equal((await get('/../src/config-store.mjs', { Host: `localhost:${port}` })).status, 404);
-  assert.equal((await get('/%2e%2e/package.json', { Host: `localhost:${port}` })).status, 404);
-});
-
-test('чужд Origin или чужд Host — без WebSocket', async () => {
-  assert.equal(await page({ origin: 'https://evil.example.com' }).opened, 403);
-  assert.equal(await page({ host: `evil.example.com:${port}` }).opened, 403);
-  assert.equal(await page({ origin: 'null' }).opened, 403);
-});
-
-test('лош ключ за връзка — грешка и нищо не се записва', async () => {
-  const p = page();
+/** Отворена страница; затваря се в края на теста. */
+async function openPage(t) {
+  const p = pageSocket(port);
+  t.after(() => p.ws.close());
   assert.equal(await p.opened, true);
   await waitFor(() => p.last('state'), 'state');
-  assert.equal(p.last('state').configured, false);
-  p.send({ t: 'setup', connectionKey: 'relay.example.com' });
-  const result = await waitFor(() => p.last('setup.result'), 'setup.result');
-  assert.equal(result.ok, false);
-  await assert.rejects(stat(join(configDir, 'config.json')));
-  p.ws.close();
+  return p;
+}
+
+/** Отворена страница със сесия с Mac-а. */
+async function openLivePage(t) {
+  const p = await openPage(t);
+  await waitFor(() => p.last('state').hostSession != null, 'сесия');
+  return p;
+}
+
+test('страницата и WebSocket-ът се дават само за localhost', async () => {
+  assert.equal(await status('/', 'localhost'), 200);
+  assert.equal(await status('/vendor/xterm.js', '127.0.0.1'), 200);
+  assert.equal(await status('/', 'evil.example.com'), 403);
+  assert.equal(await status('/../src/config-store.mjs', 'localhost'), 404);
+  assert.equal(await status('/%2e%2e/package.json', 'localhost'), 404);
+  for (const bad of [{ origin: 'https://evil.example.com' }, { host: `evil.example.com:${port}` }, { origin: 'null' }]) {
+    assert.equal(await pageSocket(port, bad).opened, 403, JSON.stringify(bad));
+  }
 });
 
-test('верен ключ — файл 0600, връзка с Mac-а, ключът не стига до страницата', async () => {
-  const p = page();
-  await p.opened;
-  p.send({ t: 'setup', connectionKey: mock.connectionKey });
-  assert.equal((await waitFor(() => p.last('setup.result'), 'setup.result')).ok, true);
+test('лош ключ за връзка — грешка и нищо не се записва, а верният е във файл 0600 и не стига до страницата', async (t) => {
+  const p = await openPage(t);
+  assert.equal(p.last('state').configured, false);
+  // УА14: страницата знае кой код върти сървърът.
+  assert.deepEqual(p.last('state').build, build);
+  const setup = async (connectionKey) => {
+    const before = p.got.length;
+    p.send({ t: 'setup', connectionKey });
+    return (await waitFor(() => p.got.slice(before).find((m) => m.t === 'setup.result'), 'setup.result')).ok;
+  };
   const file = join(configDir, 'config.json');
+  assert.equal(await setup('relay.example.com'), false);
+  await assert.rejects(stat(file));
+
+  assert.equal(await setup(mock.connectionKey), true);
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.equal((await stat(configDir)).mode & 0o777, 0o700);
   assert.equal(JSON.parse(await readFile(file, 'utf8')).connectionKey, mock.connectionKey);
@@ -87,23 +77,19 @@ test('верен ключ — файл 0600, връзка с Mac-а, ключъ�
   await waitFor(() => p.last('list'), 'list');
   for (const m of p.got) assert.ok(!JSON.stringify(m).includes(mock.key), `ключът изтече в ${m.t}`);
   assert.equal(p.last('state').relayLabel, `http://127.0.0.1:${mock.port}`);
-  p.ws.close();
 });
 
-test('втора страница взима управлението, първата може да си го върне', async () => {
-  const a = page();
-  await a.opened;
-  await waitFor(() => a.last('state')?.hostSession != null, 'сесия');
+test('втора страница взима управлението, първата може да си го върне', async (t) => {
+  const a = await openLivePage(t);
   a.send({ t: 'open', contentId: 'content-shell-main' });
   await waitFor(() => a.last('attached'), 'attached на A');
 
-  const b = page();
-  await b.opened;
+  const b = await openPage(t);
   await waitFor(() => a.last('replaced'), 'replaced за A');
   // Входът от A вече не стига до Mac-а.
   const before = mock.log().length;
-  a.send({ t: 'input', b64: Buffer.from('echo from-a\r').toString('base64'), contentId: 'content-shell-main' });
-  await new Promise((r) => setTimeout(r, 200));
+  a.send({ t: 'input', b64: b64('echo from-a\r'), contentId: 'content-shell-main' });
+  await pause(200);
   assert.ok(!mock.log().slice(before).includes('from-a'));
 
   b.send({ t: 'open', contentId: 'content-idle' });
@@ -113,14 +99,10 @@ test('втора страница взима управлението, първ�
   await waitFor(() => b.last('replaced'), 'replaced за B');
   a.send({ t: 'open', contentId: 'content-shell-main' });
   await waitFor(() => a.got.filter((m) => m.t === 'attached').length === 2, 'нов attached на A');
-  a.ws.close();
-  b.ws.close();
 });
 
-test('нов ключ за връзка чисти таба и списъка на страницата', async () => {
-  const p = page();
-  await p.opened;
-  await waitFor(() => p.last('state')?.hostSession != null, 'сесия');
+test('нов ключ за връзка чисти таба и списъка на страницата', async (t) => {
+  const p = await openLivePage(t);
   p.send({ t: 'open', contentId: 'content-shell-main' });
   await waitFor(() => p.last('attached'), 'attached');
   // Същият ключ — нищо не се чисти.
@@ -136,59 +118,33 @@ test('нов ключ за връзка чисти таба и списъка н
   await waitFor(() => p.last('state')?.connection === 'unauthorized', 'unauthorized');
   p.send({ t: 'setup', connectionKey: mock.connectionKey });
   await waitFor(() => p.last('state')?.hostSession != null, 'пак сесия');
-  p.ws.close();
 });
 
-test('записан счупен ключ — сървърът тръгва и иска нов ключ', async () => {
+test('записан счупен ключ — сървърът тръгва и иска нов ключ', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'supacode-web-bad-'));
   await writeFile(join(dir, 'config.json'), JSON.stringify({ connectionKey: 'https://example.com:bad/key' }));
   const other = createServer({ port: 0, configDir: dir });
+  t.after(() => other.close());
   const otherPort = await other.listen();
-  const ws = new WebSocket(`ws://127.0.0.1:${otherPort}/ws`, { headers: { Origin: `http://localhost:${otherPort}`, Host: `localhost:${otherPort}` } });
-  const state = await new Promise((resolve, reject) => {
-    ws.on('message', (d) => { const m = JSON.parse(d.toString()); if (m.t === 'state') resolve(m); });
-    ws.on('error', reject);
-  });
+  const p = pageSocket(otherPort);
+  const state = await waitFor(() => p.last('state'), 'state');
   assert.equal(state.configured, false);
-  ws.close();
-  await other.close();
 });
 
-test('null, масив или число от страницата не спират сървъра', async () => {
-  const p = page();
-  await p.opened;
-  await waitFor(() => p.last('state'), 'state');
+test('null, масив или число от страницата не спират сървъра', async (t) => {
+  const p = await openPage(t);
   for (const text of ['null', '[]', '5', '"x"', '{']) p.ws.send(text);
-  await new Promise((r) => setTimeout(r, 200));
+  await pause(200);
   // Сървърът е жив: нова страница получава state.
-  const other = page();
-  assert.equal(await other.opened, true);
-  await waitFor(() => other.last('state'), 'state след лошите кадри');
-  p.ws.close();
-  other.ws.close();
+  await openPage(t);
 });
-
 
 // КЛ5: ред, който Node не прати (табът още не е закачен, напр. при смяна на пътя), се връща на
 // страницата с текста си: тя го слага пак в полето и казва защо.
-test('отказан ред се връща на страницата с текста', async () => {
-  const p = page();
-  await p.opened;
-  await waitFor(() => p.last('state')?.hostSession != null, 'сесия');
+test('отказан ред се връща на страницата с текста', async (t) => {
+  const p = await openLivePage(t);
   p.send({ t: 'line', text: 'echo kl5', contentId: 'content-shell-main' });
-  await waitFor(() => p.got.some((m) => m.t === 'error' && m.kind === 'line'), 'отказ за реда');
-  const refused = p.got.find((m) => m.t === 'error' && m.kind === 'line');
+  const refused = await waitFor(() => p.got.find((m) => m.t === 'error' && m.kind === 'line'), 'отказ за реда');
   assert.equal(refused.text, 'echo kl5');
   assert.equal(refused.contentId, 'content-shell-main');
-  p.ws.close();
 });
-
-// УА14: страницата знае кой код върти сървърът.
-test('state носи SHA на кода', async () => {
-  const p = page();
-  await p.opened;
-  await waitFor(() => p.last('state'), 'state');
-  assert.deepEqual(p.last('state').build, { sha: 'abc1234', dirty: false, startedAt: '2026-11-20T05:04:23.000Z' });
-  p.ws.close();
-});
-

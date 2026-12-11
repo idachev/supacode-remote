@@ -65,6 +65,13 @@ android {
     shaders = false
   }
 
+  testOptions {
+    unitTests.all {
+      // Класовете не делят състояние. Над 4 JVM-а стартът им изяжда спечеленото.
+      it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+    }
+  }
+
   packaging {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"

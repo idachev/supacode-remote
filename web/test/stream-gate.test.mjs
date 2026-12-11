@@ -22,7 +22,7 @@ const out = (marker, contentId = 'c1') => ({ t: 'out', contentId, b64: marker })
 const attached = (id, contentId = 'c1') => ({ t: 'attached', id, contentId, cols: 80, rows: 24 });
 const size = () => ({ t: 'size', contentId: 'c1', cols: 100, rows: 30 });
 
-test('relay изходът тече, докато LAN attach-ът не отговори', () => {
+test('relay, LAN и пак relay — потокът сменя пътя чак с attached по новия', () => {
   const { relay, lan, gate, deliver, attachedOnRelay } = setup();
   attachedOnRelay();
   gate.attachSent(lan, 2, 'c1');
@@ -31,25 +31,13 @@ test('relay изходът тече, докато LAN attach-ът не отго�
   const handoff = gate.accept(lan, attached(2));
   assert.equal(handoff.deliver, true);
   assert.deepEqual(handoff.detach, [[relay, 'c1']]);
-});
 
-test('след LAN attached relay кадрите се изхвърлят, включително detached', () => {
-  const { relay, lan, gate, deliver, attachedOnRelay } = setup();
-  attachedOnRelay();
-  gate.attachSent(lan, 2, 'c1');
-  gate.accept(lan, attached(2));
   assert.equal(deliver(relay, out('relay-late')), false);
   assert.equal(deliver(relay, size()), false);
   assert.equal(deliver(relay, { t: 'detached', contentId: 'c1', reason: 'stream ended' }), false);
   assert.equal(deliver(lan, out('lan-live')), true);
   assert.equal(deliver(relay, { t: 'relay', hostOnline: true }), true);
-});
 
-test('след падане на LAN кадрите се приемат едва от attached на новия attach', () => {
-  const { relay, lan, gate, deliver, attachedOnRelay } = setup();
-  attachedOnRelay();
-  gate.attachSent(lan, 2, 'c1');
-  gate.accept(lan, attached(2));
   gate.closed(lan);
   assert.equal(deliver(lan, out('lan-late')), false);
   gate.attachSent(relay, 3, 'c1');
@@ -59,13 +47,18 @@ test('след падане на LAN кадрите се приемат едва
   assert.equal(deliver(relay, out('relay-live')), true);
 });
 
-test('LAN пада преди attached — relay потокът продължава', () => {
-  const { relay, lan, gate, deliver, attachedOnRelay } = setup();
+test('паднал път не носи нищо, а другият и новият сокет — да', () => {
+  const { relay, lan, newRelay, gate, deliver, attachedOnRelay } = setup();
   attachedOnRelay();
   gate.attachSent(lan, 2, 'c1');
   gate.closed(lan);
   assert.equal(deliver(lan, attached(2)), false);
   assert.equal(deliver(relay, out('relay-still')), true);
+  gate.closed(relay);
+  assert.equal(deliver(relay, out('old-socket')), false);
+  gate.attachSent(newRelay, 4, 'c1');
+  assert.equal(deliver(newRelay, attached(4)), true);
+  assert.equal(deliver(newRelay, out('new')), true);
 });
 
 test('закъснял relay attached след смяна на LAN не връща пътя', () => {
@@ -79,16 +72,6 @@ test('закъснял relay attached след смяна на LAN не връщ
   assert.equal(deliver(relay, out('relay-old')), false);
 });
 
-test('нов relay сокет — кадрите на стария не минават', () => {
-  const { relay, newRelay, gate, deliver, attachedOnRelay } = setup();
-  attachedOnRelay();
-  gate.closed(relay);
-  assert.equal(deliver(relay, out('old-socket')), false);
-  gate.attachSent(newRelay, 4, 'c1');
-  assert.equal(deliver(newRelay, attached(4)), true);
-  assert.equal(deliver(newRelay, out('new')), true);
-});
-
 test('detach по LAN спира и останалия attach по relay-а', () => {
   const { relay, lan, gate, deliver } = setup();
   gate.attachSent(relay, 1, 'c1');
@@ -97,16 +80,7 @@ test('detach по LAN спира и останалия attach по relay-а', ()
   assert.equal(deliver(lan, out('after-detach')), false);
 });
 
-test('закъснял detach на друг терминал не спира потока на новия', () => {
-  const { relay, gate, deliver, attachedOnRelay } = setup();
-  attachedOnRelay();
-  gate.attachSent(relay, 2, 'c2');
-  assert.equal(deliver(relay, attached(2, 'c2')), true);
-  assert.deepEqual(gate.detachSent(relay, 'c1'), []);
-  assert.equal(deliver(relay, out('new-tab-prompt', 'c2')), true);
-});
-
-test('detach от стар екран на същия терминал е остарял', () => {
+test('закъснял detach от стар екран или друг терминал не спира потока', () => {
   const { relay, gate, deliver, attachedOnRelay } = setup();
   attachedOnRelay();
   gate.attachSent(relay, 3, 'c1');
@@ -115,6 +89,11 @@ test('detach от стар екран на същия терминал е ост
   assert.equal(deliver(relay, attached(3)), true);
   assert.equal(deliver(relay, out('new-screen')), true);
   assert.equal(gate.isStaleDetach('c9', null), false);
+
+  gate.attachSent(relay, 4, 'c2');
+  assert.equal(deliver(relay, attached(4, 'c2')), true);
+  assert.deepEqual(gate.detachSent(relay, 'c1'), []);
+  assert.equal(deliver(relay, out('new-tab-prompt', 'c2')), true);
 });
 
 test('detach по другия път спира и текущия път', () => {
@@ -144,12 +123,23 @@ function twoOnRelay() {
 /** Двойките `[път, терминал]` в реда, в който тръгват `detach`-овете. */
 const pairs = (list) => list.map(([via, c]) => `${via.name}:${c}`);
 
-test('два терминала с keep на един път текат заедно', () => {
-  const { relay, gate, deliver } = twoOnRelay();
-  assert.equal(deliver(relay, out('a', 'A')), true);
-  assert.equal(deliver(relay, out('b', 'B')), true);
+test('два терминала с keep текат заедно по relay-а до LAN attached на видимия', () => {
+  const { relay, lan, gate, deliver } = twoOnRelay();
   assert.equal(gate.isAttached('A'), true);
   assert.equal(gate.isAttached('B'), true);
+  gate.attachSent(lan, 3, 'A', true);
+  assert.equal(deliver(relay, out('a-gap', 'A')), true);
+  assert.equal(deliver(relay, out('b-gap', 'B')), true);
+  // Кадър от LAN преди неговия attached (не би трябвало да дойде) не минава.
+  assert.equal(deliver(lan, out('a-early', 'A')), false);
+
+  const handoff = gate.accept(lan, attached(3, 'A'));
+  assert.equal(handoff.deliver, true);
+  assert.deepEqual(pairs(handoff.detach), ['relay:A', 'relay:B']);
+  assert.equal(deliver(relay, out('b-late', 'B')), false);
+  assert.equal(deliver(relay, out('a-late', 'A')), false);
+  assert.equal(deliver(lan, out('a-live', 'A')), true);
+  assert.equal(gate.isAttached('B'), false);
 });
 
 test('attach без keep на пътя спира другите терминали там', () => {
@@ -160,27 +150,6 @@ test('attach без keep на пътя спира другите термина�
   assert.equal(gate.isAttached('A'), false);
   assert.equal(deliver(relay, attached(3, 'C')), true);
   assert.equal(deliver(relay, out('c', 'C')), true);
-});
-
-test('след LAN attached на видимия скритите на relay-а получават detach', () => {
-  const { relay, lan, gate, deliver } = twoOnRelay();
-  gate.attachSent(lan, 3, 'A', true);
-  const handoff = gate.accept(lan, attached(3, 'A'));
-  assert.equal(handoff.deliver, true);
-  assert.deepEqual(pairs(handoff.detach), ['relay:A', 'relay:B']);
-  assert.equal(deliver(relay, out('b-late', 'B')), false);
-  assert.equal(deliver(relay, out('a-late', 'A')), false);
-  assert.equal(deliver(lan, out('a-live', 'A')), true);
-  assert.equal(gate.isAttached('B'), false);
-});
-
-test('изходът на видимия по relay тече до LAN attached', () => {
-  const { relay, lan, gate, deliver } = twoOnRelay();
-  gate.attachSent(lan, 3, 'A', true);
-  assert.equal(deliver(relay, out('a-gap', 'A')), true);
-  assert.equal(deliver(relay, out('b-gap', 'B')), true);
-  // Кадър от LAN преди неговия attached (не би трябвало да дойде) не минава.
-  assert.equal(deliver(lan, out('a-early', 'A')), false);
 });
 
 test('closed на пътя маха всички терминали по него', () => {

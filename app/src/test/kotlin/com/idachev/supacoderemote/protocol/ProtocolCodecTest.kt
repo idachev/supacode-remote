@@ -1,7 +1,6 @@
 package com.idachev.supacoderemote.protocol
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,20 +10,46 @@ import org.junit.Test
 /** Примерите са от docs/remote-access-protocol.md в repo-то на Supacode, дума по дума. */
 class ProtocolCodecTest {
 
-  private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
+  /** Кадър от Mac-а и прочетеното от него; `null` — кадърът се пропуска. */
+  private fun assertDecodes(vararg cases: Pair<String, ServerMessage?>) =
+    cases.forEach { (text, expected) -> assertEquals(text, expected, ProtocolCodec.decode(text)) }
 
-  private fun assertSameJson(expected: String, actual: String) = assertEquals(json(expected), json(actual))
-
-  @Test
-  fun `relay съобщението казва дали Mac-ът е онлайн`() {
-    assertEquals(RelayStatus(true), ProtocolCodec.decode("""{"t":"relay","hostOnline":true}"""))
-    assertEquals(RelayStatus(false), ProtocolCodec.decode("""{"t":"relay","hostOnline":false}"""))
+  /** Заявка към Mac-а и точно този JSON за нея. */
+  private fun assertEncodes(vararg cases: Pair<ClientMessage, String>) = cases.forEach { (message, expected) ->
+    assertEquals(Json.parseToJsonElement(expected), Json.parseToJsonElement(ProtocolCodec.encode(message)))
   }
 
+  private fun decodeList(text: String) = ProtocolCodec.decode(text) as ListReply
+
+  // ---- relay и hello ----
+
   @Test
-  fun `hello от host-а носи името на Mac-а`() {
-    assertEquals(HelloReply(1, "Mac mini"), ProtocolCodec.decode("""{"t":"hello","v":1,"host":"Mac mini"}"""))
-  }
+  fun `relay казва дали Mac-ът е онлайн, а от нов relay — и кои Mac-ове има`() = assertDecodes(
+    // Без hosts е стар relay, а празен списък е нов relay без Mac-ове.
+    """{"t":"relay","hostOnline":true}""" to RelayStatus(true, host = null, hosts = null),
+    """{"t":"relay","hostOnline":false}""" to RelayStatus(false, host = null, hosts = null),
+    """{"t":"relay","hostOnline":false,"hosts":[]}""" to RelayStatus(false, host = null, hosts = emptyList()),
+    // Mac без name и без online е без име и извън линия.
+    """{"t":"relay","hostOnline":true,"host":"3f9a0c1d2e4b5a69",
+      "hosts":[{"id":"3f9a0c1d2e4b5a69","name":"Office Mac","online":true},{"id":"default"},{"id":"x","online":false}]}""" to
+      RelayStatus(
+        hostOnline = true,
+        host = "3f9a0c1d2e4b5a69",
+        hosts = listOf(HostInfo("3f9a0c1d2e4b5a69", "Office Mac", true), HostInfo("default", null, false), HostInfo("x", null, false)),
+      ),
+  )
+
+  @Test
+  fun `hello носи името на Mac-а, а hostId, app и caps — само от нов host`() = assertDecodes(
+    """{"t":"hello","v":1,"host":"Mac mini"}""" to HelloReply(1, "Mac mini", hostId = null, app = null, caps = emptyList()),
+    """{"t":"hello","v":1,"host":"Mac","hostId":"3f9a0c1d2e4b5a69"}""" to HelloReply(1, "Mac", hostId = "3f9a0c1d2e4b5a69"),
+    """{"t":"hello","v":1,"host":"Mac","app":"Supacode 0.11.5 (154)"}""" to HelloReply(1, "Mac", app = "Supacode 0.11.5 (154)"),
+    """{"t":"hello","v":1,"host":"Mac","caps":["attach.keep","watch","layout","tab.close","pane.split","pane.close","resize.hold"]}""" to
+      HelloReply(1, "Mac", caps = listOf("attach.keep", "watch", "layout", "tab.close", "pane.split", "pane.close", "resize.hold")),
+    """{"t":"hello","v":1,"caps":"watch"}""" to null,
+  )
+
+  // ---- list ----
 
   @Test
   fun `list от примера се чете цял`() {
@@ -42,7 +67,7 @@ class ProtocolCodecTest {
         ]}
       ]}
     """.trimIndent()
-    val reply = ProtocolCodec.decode(text) as ListReply
+    val reply = decodeList(text)
     assertEquals(1, reply.id)
     val repo = reply.repos.single()
     assertEquals("supacode", repo.name)
@@ -58,58 +83,70 @@ class ProtocolCodecTest {
     val tab = wt.tabs.single()
     assertEquals("<content uuid>", tab.contentId)
     assertEquals("claude", tab.title)
-    assertEquals(false, tab.readOnly)
+    assertFalse(tab.readOnly)
     assertEquals(AgentBadge("claude", "busy|awaitingInput|idle|error|compacting"), tab.agents.single())
     assertEquals(AgentActivity.UNKNOWN, AgentActivity.of(tab.agents.single().activity))
   }
 
   @Test
-  fun `list без group и title — изпуснатите полета са null`() {
-    val text = """{"t":"list","id":8,"repos":[{"id":"r","name":"n","worktrees":[
-      {"id":"w","name":"feature","branch":"feature","status":"unpinned","focused":false,"working":false,"tabs":[]}]}]}"""
-    val repo = (ProtocolCodec.decode(text) as ListReply).repos.single()
+  fun `изпуснатите и null полета на list са със стойност по подразбиране — стар host`() {
+    val reply = decodeList(
+      """{"t":"list","id":8,"repos":[{"id":"r","name":"n","worktrees":[
+        {"id":"w","name":"feature","branch":"feature","status":"pinned","focused":false,"title":null,"working":false,
+         "tabs":[{"id":"t","contentId":"c","title":"zsh","focused":false,"working":true,"readOnly":true,
+                  "agents":[{"agent":"codex","activity":"awaitingInput"}]}]},
+        {"id":"w2","name":"x","branch":"x","status":"unpinned","focused":false,"working":false,"tabs":[]}]}]}""",
+    )
+    assertFalse(reply.canRefreshWorktrees)
+    assertEquals(emptyList<LoadFailure>(), reply.loadFailures)
+    assertEquals(emptyList<SidebarSection>(), reply.sections)
+    val repo = reply.repos.single()
     assertNull(repo.group)
-    assertNull(repo.worktrees.single().title)
-    assertEquals("feature", repo.worktrees.single().displayName)
-  }
-
-  @Test
-  fun `list с истински стойности и активностите от протокола`() {
-    listOf(
-      "busy" to AgentActivity.BUSY,
-      "awaitingInput" to AgentActivity.AWAITING_INPUT,
-      "idle" to AgentActivity.IDLE,
-      "error" to AgentActivity.ERROR,
-      "compacting" to AgentActivity.COMPACTING,
-    ).forEach { (wire, activity) -> assertEquals(activity, AgentActivity.of(wire)) }
-  }
-
-  @Test
-  fun `list с истински стойности и title null`() {
-    val text = """{"t":"list","id":7,"repos":[{"id":"r","name":"n","worktrees":[
-      {"id":"w","name":"main","branch":"main","status":"pinned","focused":false,"title":null,"working":false,
-       "tabs":[{"id":"t","contentId":"c","title":"zsh","focused":false,"working":true,"readOnly":true,
-                "agents":[{"agent":"codex","activity":"awaitingInput"}]}]}]}]}"""
-    val wt = (ProtocolCodec.decode(text) as ListReply).repos.single().worktrees.single()
-    assertNull(wt.title)
-    assertEquals("main", wt.displayName)
+    assertNull(repo.rowIds)
+    assertFalse(repo.canCreateWorktree)
+    val (wt, other) = repo.worktrees
+    assertNull("title null", wt.title)
+    assertNull("без title", other.title)
+    assertEquals("feature", wt.displayName)
+    assertFalse(wt.canDeleteWorktree)
     assertEquals(WorktreeStatus.PINNED, WorktreeStatus.of(wt.status))
-    assertEquals(AgentActivity.AWAITING_INPUT, AgentActivity.of(wt.tabs.single().agents.single().activity))
-    assertTrue(wt.tabs.single().readOnly)
+    val tab = wt.tabs.single()
+    assertTrue(tab.readOnly)
+    assertNull(tab.busy)
+    assertEquals(AgentActivity.AWAITING_INPUT, AgentActivity.of(tab.agents.single().activity))
   }
 
   @Test
-  fun `sections и rowIds от примера се четат, а непознатите полета не пречат`() {
-    val text = """{"t":"list","id":1,"repos":[
-      {"id":"r1","name":"supacode","rowIds":["w1"],"worktrees":[{"id":"w1","name":"main","status":"main","tabs":[]}]}],
+  fun `активностите от протокола`() = listOf(
+    "busy" to AgentActivity.BUSY,
+    "awaitingInput" to AgentActivity.AWAITING_INPUT,
+    "idle" to AgentActivity.IDLE,
+    "error" to AgentActivity.ERROR,
+    "compacting" to AgentActivity.COMPACTING,
+  ).forEach { (wire, activity) -> assertEquals(activity, AgentActivity.of(wire)) }
+
+  @Test
+  fun `list носи sections, rowIds, loadFailures и правата, а непознатите полета не пречат`() {
+    val reply = decodeList(
+      """{"t":"list","id":1,"canRefreshWorktrees":true,
+      "loadFailures":[{"repositoryId":"/r/b","message":"not a git repository"}],
+      "repos":[
+      {"id":"r1","name":"supacode","canCreateWorktree":true,"rowIds":["w1"],"worktrees":[
+        {"id":"w1","name":"main","status":"main","tabs":[]},{"id":"w2","name":"x","canDeleteWorktree":true}]},
+      {"id":"r2","name":"n"}],
       "sections":[
         {"kind":"active","title":"Active","worktreeIds":["<worktree id>", "…"]},
         {"kind":"pinned","title":"Pinned","worktreeIds":["…"]},
         {"kind":"group","title":"Work","collapsed":true,"repositoryIds":["<repository id>"]},
         {"kind":"repository","repositoryId":"<repository id>","extra":1}
-      ]}"""
-    val reply = ProtocolCodec.decode(text) as ListReply
-    assertEquals(listOf("w1"), reply.repos.single().rowIds)
+      ]}""",
+    )
+    assertTrue(reply.canRefreshWorktrees)
+    assertEquals(listOf(LoadFailure("/r/b", "not a git repository")), reply.loadFailures)
+    assertEquals(listOf(true, false), reply.repos.map { it.canCreateWorktree })
+    val repo = reply.repos.first()
+    assertEquals(listOf("w1"), repo.rowIds)
+    assertEquals(listOf(false, true), repo.worktrees.map { it.canDeleteWorktree })
     assertEquals(
       listOf(
         SidebarSection(kind = "active", title = "Active", worktreeIds = listOf("<worktree id>", "…")),
@@ -122,154 +159,6 @@ class ProtocolCodecTest {
   }
 
   @Test
-  fun `list без sections и rowIds — стар host`() {
-    val reply = ProtocolCodec.decode("""{"t":"list","id":2,"repos":[{"id":"r","name":"n"}]}""") as ListReply
-    assertEquals(emptyList<SidebarSection>(), reply.sections)
-    assertNull(reply.repos.single().rowIds)
-  }
-
-  @Test
-  fun `attached out size detached`() {
-    assertEquals(Attached(2, "c1", 180, 50), ProtocolCodec.decode("""{"t":"attached","id":2,"contentId":"c1","cols":180,"rows":50}"""))
-    assertEquals(Output("c1", "aGk="), ProtocolCodec.decode("""{"t":"out","contentId":"c1","b64":"aGk="}"""))
-    assertEquals(SizeChanged("c1", 120, 40), ProtocolCodec.decode("""{"t":"size","contentId":"c1","cols":120,"rows":40}"""))
-    assertEquals(Detached("c1", "session ended"), ProtocolCodec.decode("""{"t":"detached","contentId":"c1","reason":"session ended"}"""))
-  }
-
-  @Test
-  fun `suggest отговорът е списък от низове`() {
-    assertEquals(
-      Suggestions(3, "c1", listOf("git status", "/btw")),
-      ProtocolCodec.decode("""{"t":"suggest","id":3,"contentId":"c1","suggestions":["git status","/btw"]}"""),
-    )
-  }
-
-  @Test
-  fun `error с id и без id`() {
-    assertEquals(ErrorReply(4, "boom"), ProtocolCodec.decode("""{"t":"error","id":4,"message":"boom"}"""))
-    assertEquals(ErrorReply(null, "host offline"), ProtocolCodec.decode("""{"t":"error","id":null,"message":"host offline"}"""))
-    assertEquals(ErrorReply(null, "host offline"), ProtocolCodec.decode("""{"t":"error","message":"host offline"}"""))
-  }
-
-  /**
-   * Отдалеченият клиент в Supacode (branch `remote-client-host`) добави `caps`, `layout`, нови
-   * съобщения и кодове. Телефонът ползва само `caps`, `watch` и `attach keep`: останалите не бива
-   * да чупят нищо.
-   */
-  @Test
-  fun `новите полета и съобщения на отдалечения клиент не чупят decoder-а`() {
-    val caps = listOf("attach.keep", "watch", "layout", "tab.close", "pane.split", "pane.close", "resize.hold")
-    assertEquals(
-      HelloReply(1, "Mac mini", caps = caps),
-      ProtocolCodec.decode("""{"t":"hello","v":1,"host":"Mac mini","caps":["attach.keep","watch","layout","tab.close","pane.split","pane.close","resize.hold"]}"""),
-    )
-    val list = """
-      {"t":"list","id":null,"repos":[{"id":"r","name":"n","worktrees":[{"id":"w","name":"main","tabs":[
-        {"id":"t1","contentId":"c1","title":"zsh"},{"id":"t2","contentId":"c2","title":"claude"}],
-        "layout":{"mode":"tabsPerSplit","activeGroupId":"main","groups":[{"id":"main","focusedPaneId":"p2",
-          "tree":{"split":{"direction":"horizontal","ratio":0.5,"left":{"pane":"p1"},"right":{"pane":"p2"}}}}],
-          "panes":[{"id":"p1","tabIds":["t1"],"selectedTabId":"t1"},{"id":"p2","tabIds":["t2"]}]}}]}]}
-    """.trimIndent()
-    val worktree = (ProtocolCodec.decode(list) as ListReply).repos.single().worktrees.single()
-    assertEquals(listOf("c1", "c2"), worktree.tabs.map { it.contentId })
-    assertEquals(
-      ErrorReply(2, "too many attached terminals", "attach_limit", "c9"),
-      ProtocolCodec.decode("""{"t":"error","id":2,"code":"attach_limit","contentId":"c9","message":"too many attached terminals"}"""),
-    )
-    assertNull(ProtocolCodec.decode("""{"t":"pane.split","id":7,"worktreeId":"w","paneId":"p","tabId":"t","contentId":"c"}"""))
-    assertNull(ProtocolCodec.decode("""{"t":"pane.close","id":8,"paneId":"p","worktreeId":"w"}"""))
-  }
-
-  @Test
-  fun `hello носи caps, без тях е празен списък`() {
-    val hello = ProtocolCodec.decode("""{"t":"hello","v":1,"host":"Mac","caps":["attach.keep","watch","layout"]}""") as HelloReply
-    assertEquals(listOf("attach.keep", "watch", "layout"), hello.caps)
-    assertEquals(emptyList<String>(), (ProtocolCodec.decode("""{"t":"hello","v":1,"host":"Mac"}""") as HelloReply).caps)
-  }
-
-  @Test
-  fun `watch заявка и отговор`() {
-    assertEquals("""{"t":"watch","id":5,"on":true}""", ProtocolCodec.encode(WatchRequest(5, true)))
-    assertEquals(WatchReply(5, true), ProtocolCodec.decode("""{"t":"watch","id":5,"on":true}"""))
-  }
-
-  @Test
-  fun `attach с keep и без него`() {
-    assertEquals(
-      """{"t":"attach","id":2,"contentId":"c","scrollback":500,"keep":true}""",
-      ProtocolCodec.encode(AttachRequest(2, "c", keep = true)),
-    )
-    assertEquals("""{"t":"attach","id":2,"contentId":"c","scrollback":500}""", ProtocolCodec.encode(AttachRequest(2, "c")))
-  }
-
-  @Test
-  fun `attach_limit е грешка с contentId`() {
-    val e = ProtocolCodec.decode("""{"t":"error","id":2,"code":"attach_limit","contentId":"c","message":"too many"}""") as ErrorReply
-    assertEquals(ErrorReply.ATTACH_LIMIT, e.code)
-    assertEquals("c", e.contentId)
-  }
-
-  @Test
-  fun `pong непознат тип и счупен JSON се пропускат`() {
-    assertNull(ProtocolCodec.decode("pong"))
-    assertNull(ProtocolCodec.decode("""{"t":"conn.open"}"""))
-    assertNull(ProtocolCodec.decode("""{"t":"attached","contentId":"c"}"""))
-    assertNull(ProtocolCodec.decode("{not json"))
-    assertNull(ProtocolCodec.decode("[1,2]"))
-  }
-
-  @Test
-  fun `излизащите съобщения са точно като в протокола`() {
-    assertSameJson("""{"t":"hello","v":1}""", ProtocolCodec.encode(HelloRequest()))
-    assertSameJson("""{"t":"list","id":1}""", ProtocolCodec.encode(ListRequest(1)))
-    assertSameJson(
-      """{"t":"attach","id":2,"contentId":"c","scrollback":500}""",
-      ProtocolCodec.encode(AttachRequest(id = 2, contentId = "c")),
-    )
-    assertSameJson("""{"t":"detach","contentId":"c"}""", ProtocolCodec.encode(DetachRequest("c")))
-    assertSameJson("""{"t":"input","contentId":"c","b64":"DQ=="}""", ProtocolCodec.encode(InputRequest("c", "DQ==")))
-    assertSameJson("""{"t":"suggest","id":3,"contentId":"c"}""", ProtocolCodec.encode(SuggestRequest(3, "c")))
-  }
-
-  @Test
-  fun `tab new заявката е точно като в протокола`() {
-    assertSameJson("""{"t":"tab.new","id":4,"worktreeId":"w1"}""", ProtocolCodec.encode(TabNewRequest(4, "w1")))
-    // Началният размер — двете полета заедно; без мярка се изпускат, а не пращат null.
-    assertSameJson(
-      """{"t":"tab.new","id":4,"worktreeId":"w1","cols":120,"rows":113}""",
-      ProtocolCodec.encode(TabNewRequest(4, "w1", cols = 120, rows = 113)),
-    )
-  }
-
-  @Test
-  fun `tab new отговорът носи tabId и contentId`() {
-    assertEquals(
-      TabNewReply(id = 4, worktreeId = "w1", tabId = "t9", contentId = "c9"),
-      ProtocolCodec.decode("""{"t":"tab.new","id":4,"worktreeId":"w1","tabId":"t9","contentId":"c9"}"""),
-    )
-    // Грешката за tab.new е обикновен `error` със същото id.
-    assertEquals(
-      ErrorReply(4, "unknown worktree"),
-      ProtocolCodec.decode("""{"t":"error","id":4,"message":"unknown worktree"}"""),
-    )
-    // Без contentId отговорът е безполезен — пропуска се, вместо да отвори празен терминал.
-    assertNull(ProtocolCodec.decode("""{"t":"tab.new","id":4,"worktreeId":"w1","tabId":"t9"}"""))
-  }
-
-  @Test
-  fun `tab close заявката и отговорът са точно като в протокола`() {
-    assertSameJson("""{"t":"tab.close","id":6,"tabId":"t9"}""", ProtocolCodec.encode(TabCloseRequest(6, "t9")))
-    assertEquals(
-      TabCloseReply(id = 6, tabId = "t9", worktreeId = "w1"),
-      ProtocolCodec.decode("""{"t":"tab.close","id":6,"tabId":"t9","worktreeId":"w1"}"""),
-    )
-    assertEquals(
-      ErrorReply(6, "no such tab", code = ErrorReply.TAB_INVALID),
-      ProtocolCodec.decode("""{"t":"error","id":6,"message":"no such tab","code":"tab_invalid"}"""),
-    )
-  }
-
-  @Test
   fun `зает таб - busy от Mac-а, а при стар host working или агент`() {
     assertTrue(Tab("t", "c", busy = true).isBusy)
     assertFalse(Tab("t", "c", busy = false, working = true).isBusy)
@@ -278,270 +167,200 @@ class ProtocolCodecTest {
     assertTrue(Tab("t", "c", agents = listOf(AgentBadge("claude", "idle"))).isBusy)
   }
 
+  /**
+   * Отдалеченият клиент в Supacode (branch `remote-client-host`) добави `layout` и нови съобщения.
+   * Телефонът не ги ползва, но те не бива да чупят нищо.
+   */
   @Test
-  fun `worktree new заявката е точно като в протокола`() {
-    assertSameJson(
-      """{"t":"worktree.new","id":7,"repositoryId":"r1","name":"feature-x","cols":90,"rows":30}""",
-      ProtocolCodec.encode(WorktreeNewRequest(7, "r1", "feature-x", cols = 90, rows = 30)),
+  fun `layout и съобщенията за pane-ове не чупят decoder-а`() {
+    val list = decodeList(
+      """
+      {"t":"list","id":null,"repos":[{"id":"r","name":"n","worktrees":[{"id":"w","name":"main","tabs":[
+        {"id":"t1","contentId":"c1","title":"zsh"},{"id":"t2","contentId":"c2","title":"claude"}],
+        "layout":{"mode":"tabsPerSplit","activeGroupId":"main","groups":[{"id":"main","focusedPaneId":"p2",
+          "tree":{"split":{"direction":"horizontal","ratio":0.5,"left":{"pane":"p1"},"right":{"pane":"p2"}}}}],
+          "panes":[{"id":"p1","tabIds":["t1"],"selectedTabId":"t1"},{"id":"p2","tabIds":["t2"]}]}}]}]}
+      """.trimIndent(),
     )
-    assertSameJson(
-      """{"t":"worktree.new","id":7,"repositoryId":"r1","name":"feature-x"}""",
-      ProtocolCodec.encode(WorktreeNewRequest(7, "r1", "feature-x")),
+    assertEquals(listOf("c1", "c2"), list.repos.single().worktrees.single().tabs.map { it.contentId })
+    assertDecodes(
+      """{"t":"pane.split","id":7,"worktreeId":"w","paneId":"p","tabId":"t","contentId":"c"}""" to null,
+      """{"t":"pane.close","id":8,"paneId":"p","worktreeId":"w"}""" to null,
     )
   }
 
+  // ---- другите отговори ----
+
   @Test
-  fun `worktree new отговорът е успех и без първия таб`() {
-    assertEquals(
+  fun `отговорите на Mac-а се четат точно като в протокола`() = assertDecodes(
+    """{"t":"attached","id":2,"contentId":"c1","cols":180,"rows":50}""" to Attached(2, "c1", 180, 50),
+    """{"t":"out","contentId":"c1","b64":"aGk="}""" to Output("c1", "aGk="),
+    """{"t":"size","contentId":"c1","cols":120,"rows":40}""" to SizeChanged("c1", 120, 40),
+    """{"t":"detached","contentId":"c1","reason":"session ended"}""" to Detached("c1", "session ended"),
+    """{"t":"suggest","id":3,"contentId":"c1","suggestions":["git status","/btw"]}""" to
+      Suggestions(3, "c1", listOf("git status", "/btw")),
+    """{"t":"watch","id":5,"on":true}""" to WatchReply(5, true),
+    """{"t":"tab.new","id":4,"worktreeId":"w1","tabId":"t9","contentId":"c9"}""" to
+      TabNewReply(id = 4, worktreeId = "w1", tabId = "t9", contentId = "c9"),
+    """{"t":"tab.close","id":6,"tabId":"t9","worktreeId":"w1"}""" to TabCloseReply(id = 6, tabId = "t9", worktreeId = "w1"),
+    """{"t":"worktree.new","id":7,"repositoryId":"r1","worktreeId":"/w/x","name":"x","tabId":"t1","contentId":"c1"}""" to
       WorktreeNewReply(7, "r1", "/w/x", "x", tabId = "t1", contentId = "c1"),
-      ProtocolCodec.decode(
-        """{"t":"worktree.new","id":7,"repositoryId":"r1","worktreeId":"/w/x","name":"x","tabId":"t1","contentId":"c1"}""",
-      ),
+    // Успех и без първия таб.
+    """{"t":"worktree.new","id":7,"repositoryId":"r1","worktreeId":"/w/x","name":"x"}""" to WorktreeNewReply(7, "r1", "/w/x", "x"),
+    """{"t":"worktree.delete","id":8,"worktreeId":"/w/x","repositoryId":"r1"}""" to WorktreeDeleteReply(8, "/w/x", "r1"),
+  )
+
+  @Test
+  fun `грешките са с id или без, с познат, непознат или никакъв код`() {
+    assertDecodes(
+      """{"t":"error","id":4,"message":"boom"}""" to ErrorReply(4, "boom"),
+      """{"t":"error","id":null,"message":"host offline"}""" to ErrorReply(null, "host offline"),
+      """{"t":"error","message":"host offline"}""" to ErrorReply(null, "host offline"),
+      """{"t":"error","id":null,"message":"terminal not ready","code":"resize_failed","contentId":"c1"}""" to
+        ErrorReply(null, "terminal not ready", code = ErrorReply.RESIZE_FAILED, contentId = "c1"),
+      """{"t":"error","id":2,"code":"attach_limit","contentId":"c9","message":"too many attached terminals"}""" to
+        ErrorReply(2, "too many attached terminals", code = ErrorReply.ATTACH_LIMIT, contentId = "c9"),
+      """{"t":"error","id":6,"message":"no such tab","code":"tab_invalid"}""" to
+        ErrorReply(6, "no such tab", code = ErrorReply.TAB_INVALID),
+      """{"t":"error","id":7,"message":"Branch name already exists: Choose another","code":"worktree_failed"}""" to
+        ErrorReply(7, "Branch name already exists: Choose another", code = "worktree_failed"),
+      // Непознат код се чете като низ: екранът показва message.
+      """{"t":"error","id":7,"message":"nope","code":"brand_new"}""" to ErrorReply(7, "nope", code = "brand_new"),
     )
+  }
+
+  @Test
+  fun `pong, непознат тип, счупен JSON и липсващо задължително поле се пропускат`() = listOf(
+    "pong",
+    "{not json",
+    "[1,2]",
+    """{"t":"conn.open"}""",
+    """{"t":"attached","contentId":"c"}""",
+    // Без contentId отговорът е безполезен: би отворил празен терминал.
+    """{"t":"tab.new","id":4,"worktreeId":"w1","tabId":"t9"}""",
+    """{"t":"worktree.new","id":7,"repositoryId":"r1"}""",
+    """{"t":"worktree.delete","id":8}""",
+  ).forEach { assertNull(it, ProtocolCodec.decode(it)) }
+
+  // ---- заявки ----
+
+  @Test
+  fun `излизащите съобщения са точно като в протокола`() {
+    assertEncodes(
+      HelloRequest() to """{"t":"hello","v":1}""",
+      ListRequest(1) to """{"t":"list","id":1}""",
+      AttachRequest(id = 2, contentId = "c") to """{"t":"attach","id":2,"contentId":"c","scrollback":500}""",
+      DetachRequest("c") to """{"t":"detach","contentId":"c"}""",
+      InputRequest("c", "DQ==") to """{"t":"input","contentId":"c","b64":"DQ=="}""",
+      SuggestRequest(3, "c") to """{"t":"suggest","id":3,"contentId":"c"}""",
+      ResizeRequest(contentId = "c", cols = 64, rows = 38) to """{"t":"resize","contentId":"c","cols":64,"rows":38}""",
+      // Началният размер — двете полета заедно; без мярка се изпускат, а не пращат null.
+      TabNewRequest(4, "w1") to """{"t":"tab.new","id":4,"worktreeId":"w1"}""",
+      TabNewRequest(4, "w1", cols = 120, rows = 113) to """{"t":"tab.new","id":4,"worktreeId":"w1","cols":120,"rows":113}""",
+      TabCloseRequest(6, "t9") to """{"t":"tab.close","id":6,"tabId":"t9"}""",
+      WorktreeNewRequest(7, "r1", "feature-x") to """{"t":"worktree.new","id":7,"repositoryId":"r1","name":"feature-x"}""",
+      WorktreeNewRequest(7, "r1", "feature-x", cols = 90, rows = 30) to
+        """{"t":"worktree.new","id":7,"repositoryId":"r1","name":"feature-x","cols":90,"rows":30}""",
+      WorktreeDeleteRequest(8, "/w/x") to """{"t":"worktree.delete","id":8,"worktreeId":"/w/x"}""",
+      WorktreesRefreshRequest(9) to """{"t":"worktrees.refresh","id":9}""",
+    )
+    // Дума по дума: редът на полетата е като в протокола.
+    assertEquals("""{"t":"watch","id":5,"on":true}""", ProtocolCodec.encode(WatchRequest(5, true)))
     assertEquals(
-      WorktreeNewReply(7, "r1", "/w/x", "x"),
-      ProtocolCodec.decode("""{"t":"worktree.new","id":7,"repositoryId":"r1","worktreeId":"/w/x","name":"x"}"""),
+      """{"t":"attach","id":2,"contentId":"c","scrollback":500,"keep":true}""",
+      ProtocolCodec.encode(AttachRequest(2, "c", keep = true)),
     )
-    assertNull(ProtocolCodec.decode("""{"t":"worktree.new","id":7,"repositoryId":"r1"}"""))
-    assertEquals(
-      ErrorReply(7, "Branch name already exists: Choose another", code = "worktree_failed"),
-      ProtocolCodec.decode("""{"t":"error","id":7,"message":"Branch name already exists: Choose another","code":"worktree_failed"}"""),
+    assertEquals("""{"t":"attach","id":2,"contentId":"c","scrollback":500}""", ProtocolCodec.encode(AttachRequest(2, "c")))
+  }
+
+  // ---- пропуснати елементи ----
+  //
+  // КЛ3 (R31 на Mac клиента): лош елемент на масив се пропуска сам, не целият кадър, и се докладва
+  // с пътя си. КЛ7: същото за масивите в `hello` и `relay` (като `elements` в Mac клиента).
+
+  /** Чете кадъра и проверява, че са пропуснати точно [skipped]. */
+  private fun decodeSkipping(text: String, vararg skipped: String): ServerMessage? {
+    val paths = mutableListOf<String>()
+    val reply = ProtocolCodec.decode(text) { paths += it }
+    assertEquals(skipped.toList(), paths)
+    return reply
+  }
+
+  private fun worktreesSkipping(worktrees: String, vararg skipped: String): List<Worktree> {
+    val list = decodeSkipping("""{"t":"list","repos":[{"id":"r","name":"repo","worktrees":[$worktrees]}]}""", *skipped)
+    return (list as ListReply).repos.single().worktrees
+  }
+
+  private fun tabsSkipping(tabs: String, vararg skipped: String): List<Tab> =
+    worktreesSkipping("""{"id":"w","name":"main","tabs":[$tabs]}""", *skipped).single().tabs
+
+  @Test
+  fun `лош таб или агент се пропуска сам`() {
+    val noContentId = tabsSkipping(
+      """{"id":"t1","contentId":"c1"},{"id":"t2"},{"id":"t3","contentId":"c3"}""",
+      "repos[0].worktrees[0].tabs[1]",
     )
-  }
+    assertEquals(listOf("c1", "c3"), noContentId.map { it.contentId })
 
-  @Test
-  fun `worktree delete и worktrees refresh са точно като в протокола`() {
-    assertSameJson("""{"t":"worktree.delete","id":8,"worktreeId":"/w/x"}""", ProtocolCodec.encode(WorktreeDeleteRequest(8, "/w/x")))
-    assertSameJson("""{"t":"worktrees.refresh","id":9}""", ProtocolCodec.encode(WorktreesRefreshRequest(9)))
-    assertEquals(
-      WorktreeDeleteReply(8, "/w/x", "r1"),
-      ProtocolCodec.decode("""{"t":"worktree.delete","id":8,"worktreeId":"/w/x","repositoryId":"r1"}"""),
+    val wrongType = tabsSkipping(
+      """{"id":"t1","contentId":"c1","focused":"yes"},{"id":"t2","contentId":"c2","title":null}""",
+      "repos[0].worktrees[0].tabs[0]",
     )
-    assertNull(ProtocolCodec.decode("""{"t":"worktree.delete","id":8}"""))
-  }
+    assertEquals(listOf("t2"), wrongType.map { it.id })
 
-  @Test
-  fun `list носи canDeleteWorktree, canRefreshWorktrees и loadFailures и стар host ги изпуска`() {
-    val list = ProtocolCodec.decode(
-      """{"t":"list","id":9,"canRefreshWorktrees":true,
-        "loadFailures":[{"repositoryId":"/r/b","message":"not a git repository"}],
-        "repos":[{"id":"a","name":"a","worktrees":[{"id":"w1","name":"main"},{"id":"w2","name":"x","canDeleteWorktree":true}]}]}""",
-    ) as ListReply
-    assertTrue(list.canRefreshWorktrees)
-    assertEquals(listOf(LoadFailure("/r/b", "not a git repository")), list.loadFailures)
-    assertEquals(listOf(false, true), list.repos.single().worktrees.map { it.canDeleteWorktree })
-    val old = ProtocolCodec.decode("""{"t":"list","id":1,"repos":[]}""") as ListReply
-    assertEquals(false, old.canRefreshWorktrees)
-    assertEquals(emptyList<LoadFailure>(), old.loadFailures)
-  }
-
-  @Test
-  fun `canCreateWorktree липсва при стар host и значи не`() {
-    val list = ProtocolCodec.decode(
-      """{"t":"list","id":1,"repos":[{"id":"a","name":"a","canCreateWorktree":true},{"id":"b","name":"b"}]}""",
-    ) as ListReply
-    assertEquals(listOf(true, false), list.repos.map { it.canCreateWorktree })
-  }
-
-  @Test
-  fun `relay от нов relay носи свързания Mac и списъка с Mac-ове`() {
-    val text = """{"t":"relay","hostOnline":true,"host":"3f9a0c1d2e4b5a69",
-      "hosts":[{"id":"3f9a0c1d2e4b5a69","name":"Office Mac","online":true},{"id":"default","online":false}]}"""
-    assertEquals(
-      RelayStatus(
-        hostOnline = true,
-        host = "3f9a0c1d2e4b5a69",
-        hosts = listOf(HostInfo("3f9a0c1d2e4b5a69", "Office Mac", true), HostInfo("default", null, false)),
-      ),
-      ProtocolCodec.decode(text),
+    // КЛ13: `busy` казва, че затварянето на таба би прекъснало програма; стар host го изпуска.
+    val busy = tabsSkipping(
+      """{"id":"t1","contentId":"c1","busy":true},{"id":"t2","contentId":"c2"},{"id":"t3","contentId":"c3","busy":"yes"}""",
+      "repos[0].worktrees[0].tabs[2]",
     )
-  }
+    assertEquals(listOf(true, null), busy.map { it.busy })
 
-  @Test
-  fun `relay без hosts е стар relay, а празен списък е нов relay без Mac-ове`() {
-    val old = ProtocolCodec.decode("""{"t":"relay","hostOnline":true}""") as RelayStatus
-    assertNull(old.hosts)
-    assertNull(old.host)
-    val empty = ProtocolCodec.decode("""{"t":"relay","hostOnline":false,"hosts":[]}""") as RelayStatus
-    assertEquals(emptyList<HostInfo>(), empty.hosts)
-    assertNull(empty.host)
-  }
-
-  @Test
-  fun `Mac в списъка без name и без online е без име и извън линия`() {
-    val status = ProtocolCodec.decode("""{"t":"relay","hostOnline":false,"hosts":[{"id":"default"}]}""") as RelayStatus
-    assertEquals(listOf(HostInfo("default", null, false)), status.hosts)
-  }
-
-  @Test
-  fun `hello носи hostId на Mac-а, а без него е null`() {
-    assertEquals(
-      HelloReply(1, "Office Mac", hostId = "3f9a0c1d2e4b5a69"),
-      ProtocolCodec.decode("""{"t":"hello","v":1,"host":"Office Mac","hostId":"3f9a0c1d2e4b5a69"}"""),
+    val badAgent = tabsSkipping(
+      """{"id":"t1","contentId":"c1","agents":[{"agent":"claude"},{"agent":"codex","activity":"idle"}]}""",
+      "repos[0].worktrees[0].tabs[0].agents[0]",
     )
-    assertNull((ProtocolCodec.decode("""{"t":"hello","v":1,"host":"Mac"}""") as HelloReply).hostId)
+    assertEquals(listOf(AgentBadge("codex", "idle")), badAgent.single().agents)
   }
 
   @Test
-  fun `hello носи версията на Supacode, а стар host я изпуска`() {
-    assertEquals(
-      "Supacode 0.11.5 (154)",
-      (ProtocolCodec.decode("""{"t":"hello","v":1,"host":"Mac","app":"Supacode 0.11.5 (154)"}""") as HelloReply).app,
-    )
-    assertNull((ProtocolCodec.decode("""{"t":"hello","v":1,"host":"Mac"}""") as HelloReply).app)
-  }
+  fun `worktree, repository, секция или loadFailure с лошо поле се пропуска, другите остават`() {
+    assertEquals(listOf("w"), worktreesSkipping("""{"id":"w","name":"main"}""").map { it.id })
+    val notArray = worktreesSkipping("""{"id":"bad","name":"bad","tabs":"x"},{"id":"w","name":"main"}""", "repos[0].worktrees[0]")
+    assertEquals(listOf("w"), notArray.map { it.id })
 
-  @Test
-  fun `error resize_failed носи code и contentId`() {
-    assertEquals(
-      ErrorReply(null, "terminal not ready", code = ErrorReply.RESIZE_FAILED, contentId = "c1"),
-      ProtocolCodec.decode(
-        """{"t":"error","id":null,"message":"terminal not ready","code":"resize_failed","contentId":"c1"}""",
-      ),
-    )
-    // Непознат код се чете като низ: екранът показва message.
-    assertEquals(
-      ErrorReply(7, "nope", code = "brand_new"),
-      ProtocolCodec.decode("""{"t":"error","id":7,"message":"nope","code":"brand_new"}"""),
-    )
-  }
-
-  @Test
-  fun `resize към host-а носи таба и новия размер`() {
-    assertSameJson(
-      """{"t":"resize","contentId":"c","cols":64,"rows":38}""",
-      ProtocolCodec.encode(ResizeRequest(contentId = "c", cols = 64, rows = 38)),
-    )
-  }
-
-  // КЛ3 (R31 на Mac клиента): лош елемент на масив в `list` се пропуска сам, не целият кадър.
-
-  private fun decodeList(text: String): Pair<ListReply?, List<String>> {
-    val skipped = mutableListOf<String>()
-    val reply = ProtocolCodec.decode(text) { skipped += it } as ListReply?
-    return reply to skipped
-  }
-
-  @Test
-  fun `list с таб без contentId пропуска само този таб`() {
-    val (reply, skipped) = decodeList(
-      """{"t":"list","id":1,"repos":[{"id":"r","name":"repo","worktrees":[{"id":"w","name":"main","tabs":[
-        {"id":"t1","contentId":"c1"},{"id":"t2"},{"id":"t3","contentId":"c3"}]}]}]}""",
-    )
-    assertEquals(listOf("c1", "c3"), reply!!.repos.single().worktrees.single().tabs.map { it.contentId })
-    assertEquals(listOf("repos[0].worktrees[0].tabs[1]"), skipped)
-  }
-
-  @Test
-  fun `лош агент пропуска само агента, табът остава`() {
-    val (reply, skipped) = decodeList(
-      """{"t":"list","repos":[{"id":"r","name":"repo","worktrees":[{"id":"w","name":"main","tabs":[
-        {"id":"t1","contentId":"c1","agents":[{"agent":"claude"},{"agent":"codex","activity":"idle"}]}]}]}]}""",
-    )
-    val tab = reply!!.repos.single().worktrees.single().tabs.single()
-    assertEquals(listOf(AgentBadge("codex", "idle")), tab.agents)
-    assertEquals(listOf("repos[0].worktrees[0].tabs[0].agents[0]"), skipped)
-  }
-
-  @Test
-  fun `worktree и repository без задължително поле се пропускат, другите остават`() {
-    val (reply, skipped) = decodeList(
+    val repos = decodeSkipping(
       """{"t":"list","repos":[
         {"name":"no id"},
         {"id":"r","name":"repo","rowIds":["w",{}],"worktrees":[{"id":"x"},{"id":"w","name":"main"}]}]}""",
-    )
-    val repo = reply!!.repos.single()
+      "repos[0]", "repos[1].rowIds[1]", "repos[1].worktrees[0]",
+    ) as ListReply
+    val repo = repos.repos.single()
     assertEquals("r", repo.id)
     assertEquals(listOf("w"), repo.rowIds)
     assertEquals(listOf("w"), repo.worktrees.map { it.id })
-    assertEquals(listOf("repos[0]", "repos[1].rowIds[1]", "repos[1].worktrees[0]"), skipped)
-  }
 
-  @Test
-  fun `поле, което не е масив, прави собственика лош елемент`() {
-    val (reply, skipped) = decodeList(
-      """{"t":"list","repos":[{"id":"r","name":"repo","worktrees":[
-        {"id":"bad","name":"bad","tabs":"x"},{"id":"w","name":"main"}]}]}""",
-    )
-    assertEquals(listOf("w"), reply!!.repos.single().worktrees.map { it.id })
-    assertEquals(listOf("repos[0].worktrees[0]"), skipped)
-  }
-
-  @Test
-  fun `поле с грешен тип прави елемента лош`() {
-    val (reply, skipped) = decodeList(
-      """{"t":"list","repos":[{"id":"r","name":"repo","worktrees":[
-        {"id":"w","name":"main","tabs":[{"id":"t1","contentId":"c1","focused":"yes"},{"id":"t2","contentId":"c2","title":null}]}]}]}""",
-    )
-    assertEquals(listOf("t2"), reply!!.repos.single().worktrees.single().tabs.map { it.id })
-    assertEquals(listOf("repos[0].worktrees[0].tabs[0]"), skipped)
-  }
-
-  @Test
-  fun `repos, което не е масив, отхвърля целия кадър`() {
-    val (reply, _) = decodeList("""{"t":"list","repos":{"id":"r"}}""")
-    assertNull(reply)
-  }
-
-  @Test
-  fun `секции и loadFailures пропускат лошите елементи`() {
-    val (reply, skipped) = decodeList(
+    val sections = decodeSkipping(
       """{"t":"list","repos":[],"sections":[{"title":"no kind"},{"kind":"active","worktreeIds":["a",{},"b"]}],
         "loadFailures":[{"message":"no id"},{"repositoryId":"r2","message":"boom"}]}""",
-    )
-    assertEquals(listOf(SidebarSection(kind = "active", worktreeIds = listOf("a", "b"))), reply!!.sections)
-    assertEquals(listOf(LoadFailure("r2", "boom")), reply.loadFailures)
-    assertEquals(listOf("sections[0]", "sections[1].worktreeIds[1]", "loadFailures[0]"), skipped)
+      "sections[0]", "sections[1].worktreeIds[1]", "loadFailures[0]",
+    ) as ListReply
+    assertEquals(listOf(SidebarSection(kind = "active", worktreeIds = listOf("a", "b"))), sections.sections)
+    assertEquals(listOf(LoadFailure("r2", "boom")), sections.loadFailures)
+
+    assertNull("repos не е масив", ProtocolCodec.decode("""{"t":"list","repos":{"id":"r"}}"""))
   }
 
   @Test
-  fun `здрав list не докладва пропуснати`() {
-    val (reply, skipped) = decodeList(
-      """{"t":"list","repos":[{"id":"r","name":"repo","worktrees":[{"id":"w","name":"main"}]}]}""",
-    )
-    assertEquals("w", reply!!.repos.single().worktrees.single().id)
-    assertEquals(emptyList<String>(), skipped)
-  }
-
-  // КЛ7: същото за масивите в `hello` и `relay` (като `elements` в Mac клиента).
-
-  private fun decodeWithSkips(text: String): Pair<ServerMessage?, List<String>> {
-    val skipped = mutableListOf<String>()
-    return ProtocolCodec.decode(text) { skipped += it } to skipped
-  }
-
-  @Test
-  fun `hello с лош елемент в caps и lan addrs пропуска само тях`() {
-    val (reply, skipped) = decodeWithSkips(
+  fun `лош елемент в caps, lan addrs или hosts се пропуска сам`() {
+    val hello = decodeSkipping(
       """{"t":"hello","v":1,"caps":["watch",5,"attach.keep"],
         "lan":{"addrs":["10.0.0.2",{}],"port":8788,"fp":"ab","fpMac":"cd"}}""",
-    )
-    reply as HelloReply
-    assertEquals(listOf("watch", "attach.keep"), reply.caps)
-    assertEquals(listOf("10.0.0.2"), reply.lan!!.addrs)
-    assertEquals(listOf("caps[1]", "lan.addrs[1]"), skipped)
-  }
+      "caps[1]", "lan.addrs[1]",
+    ) as HelloReply
+    assertEquals(listOf("watch", "attach.keep"), hello.caps)
+    assertEquals(listOf("10.0.0.2"), hello.lan!!.addrs)
 
-  @Test
-  fun `relay с Mac без id пропуска само него`() {
-    val (reply, skipped) = decodeWithSkips("""{"t":"relay","hostOnline":true,"hosts":[{"id":"a"},{"name":"no id"}]}""")
-    assertEquals(RelayStatus(true, hosts = listOf(HostInfo("a"))), reply)
-    assertEquals(listOf("hosts[1]"), skipped)
-  }
-
-  @Test
-  fun `caps, което не е масив, отхвърля hello`() {
-    assertNull(decodeWithSkips("""{"t":"hello","v":1,"caps":"watch"}""").first)
-  }
-
-  /** КЛ13: `busy` казва, че затварянето на таба би прекъснало програма; стар host го изпуска. */
-  @Test
-  fun `busy на таба се чете, а без него е null`() {
-    val (reply, skipped) = decodeList(
-      """{"t":"list","repos":[{"id":"r","name":"repo","worktrees":[{"id":"w","name":"main","tabs":[
-        {"id":"t1","contentId":"c1","busy":true},{"id":"t2","contentId":"c2"},{"id":"t3","contentId":"c3","busy":"yes"}]}]}]}""",
-    )
-    assertEquals(listOf(true, null), reply!!.repos.single().worktrees.single().tabs.map { it.busy })
-    assertEquals(listOf("repos[0].worktrees[0].tabs[2]"), skipped)
+    val relay = decodeSkipping("""{"t":"relay","hostOnline":true,"hosts":[{"id":"a"},{"name":"no id"}]}""", "hosts[1]")
+    assertEquals(RelayStatus(true, hosts = listOf(HostInfo("a"))), relay)
   }
 }

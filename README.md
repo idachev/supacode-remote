@@ -184,7 +184,7 @@ list and one terminal tab and talks only to that local server.
 ```sh
 web/run.sh               # npm install when needed, then http://localhost:8790 opens
 PORT=8791 web/run.sh     # another port; --no-open skips the browser
-cd web && npm test       # Node tests, including tests against tools/mock-host.mjs
+cd web && npm test       # Node tests, including tests against tools/mock-host.mjs; files run in parallel
 ```
 
 The connection key is stored in `~/.config/supacode-remote-web/config.json` (mode 0600). The

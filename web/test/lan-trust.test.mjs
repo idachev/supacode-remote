@@ -9,15 +9,9 @@ const key = 'abcde-fghij-klmno-pqrst-uvwxy-z2345';
 const fp = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
 const fpMac = 'e1bef7bccaed983a401062bd7faa05f9fa1a1ca2315570c82009429bdde65a77';
 
-test('fpMac от Node съвпада', () => {
+test('fpMac от Node съвпада, а друг ключ, друг отпечатък или счупен hex — не', () => {
   assert.equal(fpMacValid(key, fp, fpMac), true);
-});
-
-test('fpMac с главни букви в hex-а също минава', () => {
-  assert.equal(fpMacValid(key, fp, fpMac.toUpperCase()), true);
-});
-
-test('друг ключ, друг отпечатък или счупен hex — без LAN', () => {
+  assert.equal(fpMacValid(key, fp, fpMac.toUpperCase()), true, 'главни букви в hex-а');
   assert.equal(fpMacValid(`${key}-x`, fp, fpMac), false);
   assert.equal(fpMacValid(key, fp.replace('0', '1'), fpMac), false);
   assert.equal(fpMacValid(key, fp.toUpperCase(), fpMac), false);

@@ -5,149 +5,131 @@ import com.idachev.supacoderemote.protocol.HostInfo
 import com.idachev.supacoderemote.settings.HostSelection
 import com.idachev.supacoderemote.settings.MemoryHostSelection
 import com.idachev.supacoderemote.settings.RelaySettings
+import com.idachev.supacoderemote.testing.FakeSockets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
-import okhttp3.Response
 import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Истински WebSocket срещу MockWebServer: 401, Authorization, hello, ping, host, който пада. */
 class RelayClientTest {
 
-  private lateinit var server: MockWebServer
+  private val server = MockWebServer()
+  private val sockets = FakeSockets()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val fromClient = LinkedBlockingQueue<String>()
   @Volatile private var serverSocket: WebSocket? = null
-  private val openOnServer = AtomicInteger(0)
+  private val clients = mutableListOf<RelayClient>()
 
   private val timing = RelayClient.Timing(pingIntervalMs = 200, silenceLimitMs = 10_000, firstRetryMs = 50, maxRetryMs = 200)
 
   @Before
-  fun setUp() {
-    server = MockWebServer()
-    server.start()
-  }
-
-  private val clients = mutableListOf<RelayClient>()
+  fun setUp() = server.start()
 
   @After
   fun tearDown() {
-    // MockWebServer чака отворените WebSocket-и да се затворят, иначе close() пада.
     clients.forEach { it.setForeground(false) }
-    val deadline = System.currentTimeMillis() + 5_000
-    while (openOnServer.get() > 0 && System.currentTimeMillis() < deadline) Thread.yield()
+    sockets.awaitClosed()
     scope.cancel()
     server.close()
   }
 
-  private fun client(selection: HostSelection = MemoryHostSelection()) =
-    RelayClient(OkHttpClient(), scope, timing, selection).also { clients += it }
+  private fun settings(key: String) = RelaySettings("http://${server.hostName}:${server.port}", key)
 
-  private fun base() = "http://${server.hostName}:${server.port}"
+  /** Клиент на преден план, който вече се свързва. */
+  private fun connect(selection: HostSelection = MemoryHostSelection(), key: String = "k"): RelayClient =
+    RelayClient(OkHttpClient(), scope, timing, selection).also {
+      clients += it
+      it.configure(settings(key))
+      it.setForeground(true)
+    }
+
+  private val helloRequest = """{"t":"hello","v":1}"""
+  private val online = """{"t":"relay","hostOnline":true}"""
 
   /** Relay, който при отваряне праща [statuses] едно след друго. */
-  private fun hostUpgrade(
-    vararg statuses: String = arrayOf("""{"t":"relay","hostOnline":true}"""),
-    hello: String = """{"t":"hello","v":1,"host":"Test Mac"}""",
-  ): MockResponse = MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
-    override fun onOpen(webSocket: WebSocket, response: Response) {
-      openOnServer.incrementAndGet()
-      serverSocket = webSocket
-      statuses.forEach { webSocket.send(it) }
-    }
-
-    override fun onMessage(webSocket: WebSocket, text: String) {
-      fromClient.put(text)
-      if (text == "ping") webSocket.send("pong")
-      if (text.contains("\"hello\"")) webSocket.send(hello)
-    }
-
-    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-      webSocket.close(1000, null)
-    }
-
-    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-      openOnServer.decrementAndGet()
-    }
-
-    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-      openOnServer.decrementAndGet()
-    }
-  }).build()
+  private fun enqueueHost(vararg statuses: String = arrayOf(online), hello: String = """{"t":"hello","v":1,"host":"Test Mac"}""") =
+    server.enqueue(
+      sockets.upgrade(
+        opened = { socket ->
+          serverSocket = socket
+          statuses.forEach { socket.send(it) }
+        },
+        received = { socket, text ->
+          fromClient.put(text)
+          if (text == "ping") socket.send("pong")
+          if (text.contains("\"hello\"")) socket.send(hello)
+        },
+      ),
+    )
 
   private fun next(): String = fromClient.poll(5, TimeUnit.SECONDS) ?: error("нищо от клиента")
+
+  private fun nextNotPing(): String {
+    var line = next()
+    while (line == "ping") line = next()
+    return line
+  }
+
+  private fun takeRequest() = server.takeRequest(5, TimeUnit.SECONDS)!!
+
+  private suspend fun <T> StateFlow<T>.await(expected: T) = awaitThat { it == expected }
+
+  private suspend fun <T> StateFlow<T>.awaitThat(predicate: (T) -> Boolean) {
+    withTimeout(5_000) { first(predicate) }
+  }
 
   @Test
   fun `401 спира опитите и казва „грешен ключ“`() = runBlocking<Unit> {
     server.enqueue(MockResponse.Builder().code(401).build())
-    val relay = client()
-    relay.configure(RelaySettings(base(), "bad"))
-    relay.setForeground(true)
-    withTimeout(5_000) { relay.state.first { it == ConnectionState.Unauthorized } }
+    connect(key = "bad").state.await(ConnectionState.Unauthorized)
     assertEquals(1, server.requestCount)
   }
 
   @Test
-  fun `ключът е в Authorization, hello тръгва след hostOnline, после ping`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade())
-    val relay = client()
-    relay.configure(RelaySettings(base(), "abcde-fghij"))
-    relay.setForeground(true)
-    val request = server.takeRequest()
+  fun `ключът е в Authorization, hello тръгва при всяко връщане на host-а, после ping`() = runBlocking<Unit> {
+    enqueueHost()
+    val relay = connect(key = "abcde-fghij")
+    val request = takeRequest()
     assertEquals("/client", request.url.encodedPath)
     assertEquals("Bearer abcde-fghij", request.headers["Authorization"])
-    assertEquals("""{"t":"hello","v":1}""", next())
-    withTimeout(5_000) { relay.hostName.first { it == "Test Mac" } }
-    assertNull(relay.hostApp.value)
+    assertEquals(helloRequest, next())
+    relay.hostName.await("Test Mac")
+    assertNull("стар host — без версия", relay.hostApp.value)
     assertEquals(1, relay.hostSession.value)
     assertEquals("ping", next())
-  }
 
-  @Test
-  fun `host пада и се връща при жив WebSocket — нов hello и нова сесия`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade())
-    val relay = client()
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertEquals("""{"t":"hello","v":1}""", next())
-    withTimeout(5_000) { relay.hostSession.first { it == 1 } }
-
+    // Mac-ът пада и се връща при жив WebSocket.
     serverSocket!!.send("""{"t":"relay","hostOnline":false}""")
-    withTimeout(5_000) { relay.hostSession.first { it == null } }
+    relay.hostSession.await(null)
     assertEquals(ConnectionState.Connected, relay.state.value)
-
-    serverSocket!!.send("""{"t":"relay","hostOnline":true}""")
-    withTimeout(5_000) { relay.hostSession.first { it == 2 } }
-    var line = next()
-    while (line == "ping") line = next()
-    assertEquals("""{"t":"hello","v":1}""", line)
+    serverSocket!!.send(online)
+    relay.hostSession.await(2)
+    assertEquals(helloRequest, nextNotPing())
   }
 
   @Test
   fun `с keepAlive връзката остава във фон и е същата`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade())
-    val relay = client()
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    withTimeout(5_000) { relay.hostSession.first { it == 1 } }
+    enqueueHost()
+    val relay = connect()
+    relay.hostSession.await(1)
     relay.setKeepAlive(true)
     relay.setForeground(false)
     assertEquals(ConnectionState.Connected, relay.state.value)
@@ -157,53 +139,50 @@ class RelayClientTest {
     assertEquals(1, server.requestCount)
     assertEquals(1, relay.hostSession.value)
     relay.setForeground(false)
-    withTimeout(5_000) { relay.state.first { it == ConnectionState.Idle } }
+    relay.state.await(ConnectionState.Idle)
   }
 
   @Test
   fun `паднала връзка се отваря пак, а във фон се затваря`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade())
-    server.enqueue(hostUpgrade())
-    val relay = client()
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    withTimeout(5_000) { relay.hostSession.first { it == 1 } }
+    repeat(2) { enqueueHost() }
+    val relay = connect()
+    relay.hostSession.await(1)
     serverSocket!!.close(1001, "going away")
-    withTimeout(5_000) { relay.hostSession.first { it == 2 } }
+    relay.hostSession.await(2)
     assertEquals(2, server.requestCount)
 
     relay.setForeground(false)
-    withTimeout(5_000) { relay.state.first { it == ConnectionState.Idle } }
-    withTimeout(5_000) { relay.hostSession.first { it == null } }
-    assertNull(relay.hostSession.value)
+    relay.state.await(ConnectionState.Idle)
+    relay.hostSession.await(null)
+  }
+
+  @Test
+  fun `hello на свързания Mac носи версията на Supacode`() = runBlocking<Unit> {
+    enqueueHost(hello = """{"t":"hello","v":1,"host":"Test Mac","app":"Supacode 0.11.5 (154)"}""")
+    connect().hostApp.await("Supacode 0.11.5 (154)")
   }
 
   // ---- Няколко Mac-а ----
 
   private val officeOn = """{"id":"office","name":"Office Mac","online":true}"""
   private val homeOn = """{"id":"home","name":"Home Mac","online":true}"""
+  private val homeOff = """{"id":"home","name":"Home Mac","online":false}"""
 
   private fun relay(online: Boolean, host: String?, vararg hosts: String): String {
     val bound = host?.let { ""","host":"$it"""" }.orEmpty()
     return """{"t":"relay","hostOnline":$online$bound,"hosts":[${hosts.joinToString(",")}]}"""
   }
 
-  private fun nextNotPing(): String {
-    var line = next()
-    while (line == "ping") line = next()
-    return line
-  }
-
   @Test
-  fun `записаният Mac отива в host, а списъкът се вижда в hosts`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade(relay(true, "office", officeOn, homeOn)))
+  fun `записаният Mac отива в host, а нов списък на Mac-овете не праща втори hello`() = runBlocking<Unit> {
+    enqueueHost(relay(true, "office", officeOn), relay(true, "office", officeOn, homeOn))
     val selection = MemoryHostSelection("office")
-    val relay = client(selection)
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertEquals("host=office", server.takeRequest().url.encodedQuery)
-    assertEquals("""{"t":"hello","v":1}""", next())
-    withTimeout(5_000) { relay.hosts.first { it.size == 2 } }
+    val relay = connect(selection)
+    assertEquals("host=office", takeRequest().url.encodedQuery)
+    assertEquals(helloRequest, next())
+    relay.hosts.awaitThat { it.size == 2 }
+    assertEquals("ping", next())
+    assertEquals(1, relay.hostSession.value)
     assertEquals(HostInfo("office", "Office Mac", true), relay.hosts.value[0])
     assertEquals("office", relay.boundHostId.value)
     assertTrue(relay.multiHost.value)
@@ -213,87 +192,89 @@ class RelayClientTest {
 
   @Test
   fun `без записан и с един онлайн Mac — избира го и се връзва към него`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade(relay(false, null, officeOn, """{"id":"mini","online":false}""")))
-    server.enqueue(hostUpgrade(relay(true, "office", officeOn)))
+    enqueueHost(relay(false, null, officeOn, """{"id":"mini","online":false}"""))
+    enqueueHost(relay(true, "office", officeOn))
     val selection = MemoryHostSelection()
-    val relay = client(selection)
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertNull(server.takeRequest().url.encodedQuery)
-    assertEquals("host=office", server.takeRequest(5, TimeUnit.SECONDS)!!.url.encodedQuery)
+    val relay = connect(selection)
+    assertNull(takeRequest().url.encodedQuery)
+    assertEquals("host=office", takeRequest().url.encodedQuery)
     assertEquals("office", selection.selectedHostId.value)
     assertEquals("office", relay.boundHostId.value)
     // Несвързаната връзка не праща нищо: hello е първото и идва по новата.
-    assertEquals("""{"t":"hello","v":1}""", next())
-    withTimeout(5_000) { relay.hostSession.first { it != null } }
+    assertEquals(helloRequest, next())
+    relay.hostSession.awaitThat { it != null }
   }
 
   @Test
-  fun `без записан и с два онлайн — пита веднъж и не избира сам`() = runBlocking<Unit> {
-    val status = relay(false, null, officeOn, homeOn)
-    server.enqueue(hostUpgrade(status, status))
+  fun `без записан и с два онлайн — пита веднъж, а щом остане един, избира него`() = runBlocking<Unit> {
+    val both = relay(false, null, officeOn, homeOn)
+    enqueueHost(both, both)
+    enqueueHost(relay(true, "office", officeOn))
     val selection = MemoryHostSelection()
-    val relay = client(selection)
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    withTimeout(5_000) { relay.hostPickRequests.first { it == 1 } }
-    withTimeout(5_000) { relay.hosts.first { it.size == 2 } }
+    val relay = connect(selection)
+    relay.hostPickRequests.await(1)
+    relay.hosts.awaitThat { it.size == 2 }
     Thread.sleep(300)
     assertEquals(1, relay.hostPickRequests.value)
+    assertTrue(relay.hostPickPending.value)
     assertNull(selection.selectedHostId.value)
     assertEquals(1, server.requestCount)
     assertNull(relay.hostSession.value)
     // Без свързан Mac към relay-а не тръгва нищо освен ping.
     assertEquals("ping", next())
+
+    serverSocket!!.send(relay(false, null, officeOn, homeOff))
+    relay.hostSession.awaitThat { it != null }
+    assertEquals("office", selection.selectedHostId.value)
+    assertFalse("изборът вече не чака", relay.hostPickPending.value)
   }
 
   @Test
-  fun `записан Mac, който липсва в списъка, остава избран, а Mac-ове се отваря веднъж`() = runBlocking<Unit> {
+  fun `записан Mac, който липсва в списъка, остава избран, а „Mac-ове“ се отваря веднъж за ключ`() = runBlocking<Unit> {
     val status = relay(false, "gone", officeOn)
-    server.enqueue(hostUpgrade(status, status))
+    enqueueHost(status, status)
+    enqueueHost(status)
     val selection = MemoryHostSelection("gone")
-    val relay = client(selection)
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    withTimeout(5_000) { relay.hostPickRequests.first { it == 1 } }
+    val relay = connect(selection)
+    relay.hostPickRequests.await(1)
     Thread.sleep(300)
     assertEquals(1, relay.hostPickRequests.value)
     assertEquals("gone", selection.selectedHostId.value)
     assertEquals("gone", relay.boundHostId.value)
     assertFalse(relay.hostOnline.value)
     assertEquals(1, server.requestCount)
+
+    relay.configure(settings("k2"))
+    relay.hostPickRequests.await(2)
   }
 
   @Test
-  fun `relay само със списъка не праща втори hello`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade(relay(true, "office", officeOn), relay(true, "office", officeOn, homeOn)))
-    val relay = client(MemoryHostSelection("office"))
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertEquals("""{"t":"hello","v":1}""", next())
-    withTimeout(5_000) { relay.hosts.first { it.size == 2 } }
-    assertEquals("ping", next())
-    assertEquals(1, relay.hostSession.value)
-  }
-
-  @Test
-  fun `selectHost записва, връзва се наново към новия Mac и почва нова сесия`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade(relay(true, "office", officeOn, homeOn)))
-    server.enqueue(hostUpgrade(relay(true, "home", officeOn, homeOn)))
+  fun `selectHost записва и почва нова сесия с новия Mac, а detach на стария не тръгва към него`() = runBlocking<Unit> {
+    enqueueHost(relay(true, "office", officeOn, homeOn))
+    // Новата връзка е отворена, но relay-ят още не е казал hostOnline:true.
+    enqueueHost(relay(false, "home", officeOn, homeOff))
     val selection = MemoryHostSelection("office")
-    val relay = client(selection)
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertEquals("host=office", server.takeRequest().url.encodedQuery)
-    withTimeout(5_000) { relay.hostSession.first { it == 1 } }
+    val relay = connect(selection)
+    assertEquals("host=office", takeRequest().url.encodedQuery)
+    assertEquals(helloRequest, next())
+    relay.hostSession.await(1)
+    assertTrue(relay.send(AttachRequest(7, "c-office")))
+    assertEquals("""{"t":"attach","id":7,"contentId":"c-office","scrollback":500}""", nextNotPing())
 
     relay.selectHost("home")
     assertEquals("home", selection.selectedHostId.value)
     assertEquals("home", relay.boundHostId.value)
-    assertEquals("host=home", server.takeRequest(5, TimeUnit.SECONDS)!!.url.encodedQuery)
-    withTimeout(5_000) { relay.hostSession.first { it == 2 } }
-    assertEquals("""{"t":"hello","v":1}""", nextNotPing())
+    assertEquals("host=home", takeRequest().url.encodedQuery)
+    relay.hosts.awaitThat { list -> list.any { it.id == "home" && !it.online } }
+    assertEquals(ConnectionState.Connected, relay.state.value)
+    fromClient.clear()
+    assertTrue(relay.detach("c-office", 7))
+    Thread.sleep(400)
+    assertTrue(fromClient.none { it.contains("detach") })
 
+    serverSocket!!.send(relay(true, "home", officeOn, homeOn))
+    relay.hostSession.await(2)
+    assertEquals(helloRequest, nextNotPing())
     // Същият Mac пак: нищо ново.
     relay.selectHost("home")
     Thread.sleep(200)
@@ -302,13 +283,11 @@ class RelayClientTest {
 
   @Test
   fun `стар relay без hosts — един Mac, записаният избор остава`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade())
+    enqueueHost()
     val selection = MemoryHostSelection("office")
-    val relay = client(selection)
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertEquals("""{"t":"hello","v":1}""", next())
-    withTimeout(5_000) { relay.hostSession.first { it == 1 } }
+    val relay = connect(selection)
+    assertEquals(helloRequest, next())
+    relay.hostSession.await(1)
     assertFalse(relay.multiHost.value)
     assertEquals(emptyList<HostInfo>(), relay.hosts.value)
     assertEquals(0, relay.hostPickRequests.value)
@@ -317,77 +296,11 @@ class RelayClientTest {
 
   @Test
   fun `hello от друг Mac не сменя името на свързания`() = runBlocking<Unit> {
-    server.enqueue(
-      hostUpgrade(relay(true, "office", officeOn), hello = """{"t":"hello","v":1,"host":"Home Mac","hostId":"home"}"""),
-    )
-    val relay = client(MemoryHostSelection("office"))
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertEquals("""{"t":"hello","v":1}""", next())
+    enqueueHost(relay(true, "office", officeOn), hello = """{"t":"hello","v":1,"host":"Home Mac","hostId":"home"}""")
+    val relay = connect(MemoryHostSelection("office"))
+    assertEquals(helloRequest, next())
     Thread.sleep(300)
     assertNull(relay.hostName.value)
     assertNull(relay.hostApp.value)
-  }
-
-  @Test
-  fun `hello на свързания Mac носи версията на Supacode, стар host — без версия`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade(hello = """{"t":"hello","v":1,"host":"Test Mac","app":"Supacode 0.11.5 (154)"}"""))
-    val relay = client()
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertEquals("""{"t":"hello","v":1}""", next())
-    withTimeout(5_000) { relay.hostApp.first { it == "Supacode 0.11.5 (154)" } }
-  }
-
-  @Test
-  fun `нов ключ за връзка пита наново за Mac, дори да е питано при стария relay`() = runBlocking<Unit> {
-    val status = relay(false, "gone", officeOn)
-    server.enqueue(hostUpgrade(status))
-    server.enqueue(hostUpgrade(status))
-    val relay = client(MemoryHostSelection("gone"))
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    withTimeout(5_000) { relay.hostPickRequests.first { it == 1 } }
-    relay.configure(RelaySettings(base(), "k2"))
-    withTimeout(5_000) { relay.hostPickRequests.first { it == 2 } }
-  }
-
-  @Test
-  fun `поискан избор, решен после от автоматичния избор, вече не чака`() = runBlocking<Unit> {
-    // Два онлайн: пита. После единият излиза: телефонът избира сам и изборът вече не е нужен.
-    server.enqueue(hostUpgrade(relay(false, null, officeOn, homeOn)))
-    server.enqueue(hostUpgrade(relay(true, "office", officeOn)))
-    val selection = MemoryHostSelection()
-    val relay = client(selection)
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    withTimeout(5_000) { relay.hostPickPending.first { it } }
-    assertEquals(1, relay.hostPickRequests.value)
-    serverSocket!!.send(relay(false, null, officeOn, """{"id":"home","name":"Home Mac","online":false}"""))
-    withTimeout(5_000) { relay.hostSession.first { it != null } }
-    assertEquals("office", selection.selectedHostId.value)
-    assertFalse(relay.hostPickPending.value)
-  }
-
-  @Test
-  fun `detach на терминал от стария Mac не тръгва по новата връзка`() = runBlocking<Unit> {
-    server.enqueue(hostUpgrade(relay(true, "office", officeOn, homeOn)))
-    // Новата връзка е отворена, но relay-ят още не е казал hostOnline:true.
-    server.enqueue(hostUpgrade(relay(false, "home", officeOn, """{"id":"home","name":"Home Mac","online":false}""")))
-    val relay = client(MemoryHostSelection("office"))
-    relay.configure(RelaySettings(base(), "k"))
-    relay.setForeground(true)
-    assertEquals("""{"t":"hello","v":1}""", next())
-    withTimeout(5_000) { relay.hostSession.first { it == 1 } }
-    assertTrue(relay.send(AttachRequest(7, "c-office")))
-    assertEquals("""{"t":"attach","id":7,"contentId":"c-office","scrollback":500}""", nextNotPing())
-
-    relay.selectHost("home")
-    withTimeout(5_000) { relay.hosts.first { list -> list.any { it.id == "home" && !it.online } } }
-    assertEquals(ConnectionState.Connected, relay.state.value)
-    fromClient.clear()
-    assertTrue(relay.detach("c-office", 7))
-    Thread.sleep(400)
-    assertTrue(fromClient.none { it.contains("detach") })
   }
 }

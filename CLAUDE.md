@@ -226,6 +226,11 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
 ## Проверка
 
 - Твърдение за интерфейса се доказва със **снимка от емулатора**, не по памет.
+- Тестовете вървят **паралелно**: Kotlin класовете в до 4 JVM-а (`testOptions` в
+  `app/build.gradle.kts`), уеб файловете — всеки в свой процес със свой mock. Затова клас или файл
+  не разчита на друг. Проверки с един и същ setup, които не си влияят, стоят в **един** тест, с
+  име за общото поведение и със съобщение коя е паднала. Общото на тестовете е в пакета `testing`
+  (Kotlin) и в `web/test/helpers/`.
 - Локален mock на relay + Mac: `cd tools && npm install && node mock-host.mjs` (входът; частите са в
   `tools/mock-*.mjs` по отговорност)
   (порт 8787, ключ `test-key`). Ключът за връзка от emulator-а е
@@ -249,7 +254,7 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   LAN-а, а страницата е само екран. Дизайн: `docs/plans/2026-11-10-web-app-design.md`.
 - Пуска се с `web/run.sh`; при login във фон — `web/login-agent.sh install` (LaunchAgent на
   порт 8790, подробно в дизайна, „Пускане“); тестовете — `cd web && npm test` (искат `tools/node_modules` и
-  инсталиран Google Chrome за `page.e2e.test.mjs`, който кара страницата в браузър без прозорец
+  инсталиран Google Chrome за `*.e2e.test.mjs`, които карат страницата в браузър без прозорец
   срещу mock-а). Gradle build-ът не го докосва.
 - Логът на сървъра е един JSON ред на събитие (`src/log.mjs`, `LOG_LEVEL`); конзолата на
   браузъра е четим текст (`public/log.js`). Двата ползват един форматер (`public/log-format.js`).

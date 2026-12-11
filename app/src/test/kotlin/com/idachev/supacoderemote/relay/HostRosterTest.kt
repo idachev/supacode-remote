@@ -13,16 +13,10 @@ class HostRosterTest {
   private val two = RelayStatus(false, hosts = listOf(HostInfo("a", "A", true), HostInfo("b", "B", true)))
 
   @Test
-  fun `повторен списък, който пак иска избор, не вдига брояча втори път`() {
-    roster.update(null, two)
-    roster.update(null, two)
+  fun `избор се иска веднъж, а наново — чак след решен избор`() {
+    repeat(2) { roster.update(null, two) }
     assertEquals(1, roster.pickRequests.value)
     assertTrue(roster.pickPending.value)
-  }
-
-  @Test
-  fun `решен избор и нов relay позволяват ново питане`() {
-    roster.update(null, two)
     roster.pickResolved()
     roster.update(null, two)
     assertEquals(2, roster.pickRequests.value)

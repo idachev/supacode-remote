@@ -15,17 +15,9 @@ class LanTrustTest {
   private val fpMac = "e1bef7bccaed983a401062bd7faa05f9fa1a1ca2315570c82009429bdde65a77"
 
   @Test
-  fun `fpMac от Node съвпада`() {
+  fun `fpMac от Node съвпада, а друг ключ, друг отпечатък или счупен hex — не`() {
     assertTrue(LanTrust.fpMacValid(key, fp, fpMac))
-  }
-
-  @Test
-  fun `fpMac с главни букви в hex-а също минава`() {
-    assertTrue(LanTrust.fpMacValid(key, fp, fpMac.uppercase()))
-  }
-
-  @Test
-  fun `друг ключ, друг отпечатък или счупен hex — без LAN`() {
+    assertTrue("главни букви в hex-а", LanTrust.fpMacValid(key, fp, fpMac.uppercase()))
     assertFalse(LanTrust.fpMacValid("$key-x", fp, fpMac))
     assertFalse(LanTrust.fpMacValid(key, fp.replaceFirst('0', '1'), fpMac))
     // HMAC-ът е над текста на fp: главни букви в самия fp са друг текст.

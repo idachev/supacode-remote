@@ -2,37 +2,37 @@
 // docs/remote-access-protocol.md): `caps`, `attach keep`, `layout`, `watch`, `tab.close`,
 // `pane.split`, `pane.close`, `tab.new paneId`. Без `resize hold`: още не е в host-а.
 // Суров WebSocket клиент, без `RelayClient`: тестът проверява самите кадри.
-import { after, before, test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startMock, waitFor } from './helpers/mock.mjs';
-import { allWorktrees, connect as connectTo, pause, takeId, worktreeOf } from './helpers/mock-client.mjs';
+import { b64, pause, startMock, waitFor } from './helpers/mock.mjs';
+import { allTabs, allWorktrees, connect as connectTo, takeId, worktreeOf } from './helpers/mock-client.mjs';
 
-let mock;
-before(async () => { mock = await startMock(); });
-after(async () => { await mock?.stop(); });
+const mock = await startMock({ lan: false });
+after(() => mock.stop());
 
-const connect = (target = mock, hostId = null) => connectTo(target, hostId);
-
-async function firstWorktreeWithTabs(c) {
+/** Клиент и един worktree с табове. */
+async function connect(t) {
+  const c = await connectTo(t, mock);
   const list = await c.request({ t: 'list' });
   const worktree = allWorktrees(list).find((w) => w.tabs.length > 0);
-  return { list, worktree };
+  return { c, list, worktree, newTab: (extra) => c.request({ t: 'tab.new', worktreeId: worktree.id, ...extra }) };
 }
 
+const attach = (c, contentId, extra) => c.request({ t: 'attach', contentId, scrollback: 0, ...extra });
 
-test('hello има всички caps на host-а', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
+test('hello има всички caps на host-а, а list без id получава id null (ревю F5)', async (t) => {
+  const c = await connectTo(t, mock);
   c.send({ t: 'hello', v: 1 });
-  await waitFor(() => c.frames.some((f) => f.t === 'hello'), 'hello');
-  const hello = c.frames.find((f) => f.t === 'hello');
+  const hello = await waitFor(() => c.frames.find((f) => f.t === 'hello'), 'hello');
   assert.deepEqual(hello.caps, ['attach.keep', 'watch', 'layout', 'tab.close', 'pane.split', 'pane.close', 'resize.hold']);
+  c.send({ t: 'list' });
+  const list = await waitFor(() => c.frames.find((f) => f.t === 'list'), 'list');
+  assert.ok(Object.hasOwn(list, 'id'));
+  assert.equal(list.id, null);
 });
 
-test('всеки worktree с табове има layout с един pane и всичките му табове', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { list } = await firstWorktreeWithTabs(c);
+test('всеки worktree с табове има layout с един pane и всичките му табове, а те носят busy', async (t) => {
+  const { list } = await connect(t);
   for (const w of allWorktrees(list)) {
     if (w.tabs.length === 0) {
       assert.equal(w.layout, undefined, `${w.id} без табове е без layout`);
@@ -45,188 +45,143 @@ test('всеки worktree с табове има layout с един pane и вс
     assert.deepEqual(w.layout.groups[0].tree, { pane: pane.id });
     assert.deepEqual(pane.tabIds, w.tabs.map((tab) => tab.id));
   }
+  // КЛ13 (974aeeb1 във fork-а): `busy` — затварянето на таба би прекъснало програма. В mock-а:
+  // таб с агент или `working` е зает, чист shell — не.
+  const tabs = allTabs(list);
+  assert.ok(tabs.some((tab) => tab.agents.length > 0), 'има таб с агент');
+  for (const tab of tabs) assert.equal(tab.busy, tab.agents.length > 0 || tab.working, tab.title);
 });
 
-test('attach с keep държи два таба, а без keep откача другите', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
-  const tabs = (await c.request({ t: 'tab.new', worktreeId: worktree.id }));
+test('attach с keep държи два таба, detach спира само своя, а attach без keep откача другите', async (t) => {
+  const { c, worktree, newTab } = await connect(t);
   const a = worktree.tabs[0].contentId;
-  const b = tabs.contentId;
-  await c.request({ t: 'attach', contentId: a, scrollback: 0 });
-  await c.request({ t: 'attach', contentId: b, scrollback: 0, keep: true });
-  c.send({ t: 'resize', contentId: a, cols: 91, rows: 31 });
-  await waitFor(() => c.frames.some((f) => f.t === 'size' && f.contentId === a && f.cols === 91), 'size за първия таб (още е закачен)');
-
-  await c.request({ t: 'attach', contentId: b, scrollback: 0 });
-  const mark = c.frames.length;
-  c.send({ t: 'resize', contentId: a, cols: 92, rows: 32 });
-  c.send({ t: 'resize', contentId: b, cols: 93, rows: 33 });
-  await waitFor(() => c.framesAfter(mark).some((f) => f.t === 'size' && f.contentId === b && f.cols === 93), 'size за втория таб');
-  assert.equal(c.framesAfter(mark).some((f) => f.t === 'size' && f.contentId === a), false, 'attach без keep откача първия');
-});
-
-test('detach спира само своя таб', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
-  const b = (await c.request({ t: 'tab.new', worktreeId: worktree.id })).contentId;
-  const a = worktree.tabs[0].contentId;
-  await c.request({ t: 'attach', contentId: a, scrollback: 0 });
-  await c.request({ t: 'attach', contentId: b, scrollback: 0, keep: true });
-  c.send({ t: 'resize', contentId: a, cols: 95, rows: 35 });
-  await waitFor(() => c.frames.some((f) => f.t === 'size' && f.contentId === a && f.cols === 95), 'първият таб е закачен преди detach');
+  const b = (await newTab()).contentId;
+  let cols = 80;
+  /** `resize` на двата таба: `size` идва само за закачените. */
+  const assertAttached = async (expected, message) => {
+    const mark = c.frames.length;
+    cols += 1;
+    for (const contentId of [a, b]) c.send({ t: 'resize', contentId, cols, rows: 30 });
+    const sizes = () => c.framesAfter(mark).filter((f) => f.t === 'size' && f.cols === cols).map((f) => f.contentId);
+    // b е последен в реда и винаги закачен: след него за a вече няма какво да дойде.
+    await waitFor(() => sizes().includes(b), `size за втория таб: ${message}`);
+    assert.deepEqual(sizes(), expected, message);
+  };
+  await attach(c, a);
+  await attach(c, b, { keep: true });
+  await assertAttached([a, b], 'keep');
   c.send({ t: 'detach', contentId: a });
-  const mark = c.frames.length;
-  c.send({ t: 'resize', contentId: a, cols: 96, rows: 36 });
-  c.send({ t: 'resize', contentId: b, cols: 94, rows: 34 });
-  await waitFor(() => c.framesAfter(mark).some((f) => f.t === 'size' && f.contentId === b && f.cols === 94), 'вторият таб остава закачен');
-  assert.equal(c.framesAfter(mark).some((f) => f.t === 'size' && f.contentId === a), false, 'първият е откачен');
+  await assertAttached([b], 'detach на първия');
+  await attach(c, a, { keep: true });
+  await assertAttached([a, b], 'пак закачен');
+  await attach(c, b);
+  await assertAttached([b], 'attach без keep');
 });
 
 test('седемнайстият attach с keep получава attach_limit и не променя нищо', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
+  const { c, newTab } = await connect(t);
   const contents = [];
-  for (let i = 0; i < 17; i += 1) contents.push((await c.request({ t: 'tab.new', worktreeId: worktree.id })).contentId);
-  for (const contentId of contents.slice(0, 16)) {
-    const reply = await c.request({ t: 'attach', contentId, scrollback: 0, keep: true });
-    assert.equal(reply.t, 'attached');
-  }
-  const refused = await c.request({ t: 'attach', contentId: contents[16], scrollback: 0, keep: true });
+  for (let i = 0; i < 17; i += 1) contents.push((await newTab()).contentId);
+  for (const contentId of contents.slice(0, 16)) assert.equal((await attach(c, contentId, { keep: true })).t, 'attached');
+  const refused = await attach(c, contents[16], { keep: true });
   assert.deepEqual([refused.t, refused.code, refused.contentId], ['error', 'attach_limit', contents[16]]);
   assert.equal(refused.message, 'too many attached terminals');
-  const again = await c.request({ t: 'attach', contentId: contents[0], scrollback: 0, keep: true });
+  const again = await attach(c, contents[0], { keep: true });
   assert.equal(again.t, 'attached', 'повторен attach на вече закачен таб не е нов');
 });
 
-test('pane.split добавя pane с нов таб, а tab.new с paneId слага таба в него', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
+test('pane.split добавя pane с нов таб, tab.new с paneId слага таба в него, а pane.close ги затваря', async (t) => {
+  const { c, worktree, newTab } = await connect(t);
+  const layout = async () => worktreeOf(await c.request({ t: 'list' }), worktree.id).layout;
   const first = worktree.layout.panes[0].id;
+  const below = await c.request({ t: 'pane.split', paneId: first, direction: 'horizontal' });
+  assert.equal(below.t, 'pane.split');
+  await c.request({ t: 'pane.close', paneId: below.paneId });
   const split = await c.request({ t: 'pane.split', paneId: first, direction: 'vertical' });
   assert.equal(split.t, 'pane.split');
   assert.equal(split.worktreeId, worktree.id);
   assert.ok(split.paneId && split.tabId && split.contentId);
-  const attached = await c.request({ t: 'attach', contentId: split.contentId, scrollback: 0 });
-  assert.equal(attached.t, 'attached');
+  assert.equal((await attach(c, split.contentId)).t, 'attached');
 
-  const added = await c.request({ t: 'tab.new', worktreeId: worktree.id, paneId: first });
-  const layout = worktreeOf(await c.request({ t: 'list' }), worktree.id).layout;
-  assert.deepEqual(layout.groups[0].tree, { split: { direction: 'vertical', ratio: 0.5, left: { pane: first }, right: { pane: split.paneId } } });
-  assert.ok(layout.panes.find((p) => p.id === first).tabIds.includes(added.tabId));
-  assert.deepEqual(layout.panes.find((p) => p.id === split.paneId).tabIds, [split.tabId]);
+  const inFirst = await newTab({ paneId: first });
+  const inSecond = await newTab({ paneId: split.paneId });
+  const after = await layout();
+  assert.deepEqual(after.groups[0].tree, { split: { direction: 'vertical', ratio: 0.5, left: { pane: first }, right: { pane: split.paneId } } });
+  assert.ok(after.panes.find((p) => p.id === first).tabIds.includes(inFirst.tabId));
+  assert.deepEqual(after.panes.find((p) => p.id === split.paneId).tabIds, [split.tabId, inSecond.tabId]);
+
+  const closed = await c.request({ t: 'pane.close', paneId: split.paneId });
+  assert.deepEqual(closed, { t: 'pane.close', id: closed.id, paneId: split.paneId, worktreeId: worktree.id });
+  const left = await layout();
+  assert.equal(left.panes.some((p) => p.id === split.paneId), false);
+  assert.equal(JSON.stringify(left.groups[0].tree).includes(split.paneId), false);
 });
 
-test('pane.split и pane.close с грешни данни връщат pane_invalid', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
+test('грешен pane, посока или таб се отказват с pane_invalid и tab_invalid', async (t) => {
+  const { c, worktree } = await connect(t);
   const pane = worktree.layout.panes[0].id;
   const cases = [
-    [{ t: 'pane.split', direction: 'vertical' }, 'pane.split needs a paneId'],
-    [{ t: 'pane.split', paneId: 'pane-none', direction: 'vertical' }, 'no such pane'],
-    [{ t: 'pane.split', paneId: pane, direction: 'up' }, 'direction must be horizontal or vertical'],
-    [{ t: 'pane.close' }, 'pane.close needs a paneId'],
-    [{ t: 'pane.close', paneId: 'pane-none' }, 'no such pane'],
+    [{ t: 'pane.split', direction: 'vertical' }, 'pane_invalid', 'pane.split needs a paneId'],
+    [{ t: 'pane.split', paneId: 'pane-none', direction: 'vertical' }, 'pane_invalid', 'no such pane'],
+    [{ t: 'pane.split', paneId: pane, direction: 'up' }, 'pane_invalid', 'direction must be horizontal or vertical'],
+    [{ t: 'pane.close' }, 'pane_invalid', 'pane.close needs a paneId'],
+    [{ t: 'pane.close', paneId: 'pane-none' }, 'pane_invalid', 'no such pane'],
+    [{ t: 'tab.close' }, 'tab_invalid', 'tab.close needs a tabId'],
   ];
-  for (const [msg, message] of cases) {
+  for (const [msg, code, message] of cases) {
     const reply = await c.request(msg);
-    assert.deepEqual([reply.t, reply.code, reply.message], ['error', 'pane_invalid', message], JSON.stringify(msg));
+    assert.deepEqual([reply.t, reply.code, reply.message], ['error', code, message], JSON.stringify(msg));
   }
 });
 
-test('tab.close затваря таба, а закаченият получава detached', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
-  const tab = await c.request({ t: 'tab.new', worktreeId: worktree.id });
-  await c.request({ t: 'attach', contentId: tab.contentId, scrollback: 0 });
-  const closed = await c.request({ t: 'tab.close', tabId: tab.tabId });
-  assert.deepEqual(closed, { t: 'tab.close', id: closed.id, tabId: tab.tabId, worktreeId: worktree.id });
-  await waitFor(() => c.frames.some((f) => f.t === 'detached' && f.contentId === tab.contentId), 'detached');
-  const after = worktreeOf(await c.request({ t: 'list' }), worktree.id);
-  assert.equal(after.tabs.some((x) => x.id === tab.tabId), false);
-  assert.equal(after.layout.panes.some((p) => p.tabIds.includes(tab.tabId)), false);
-  const missing = await c.request({ t: 'tab.close', tabId: tab.tabId });
-  assert.deepEqual([missing.code, missing.message], ['tab_invalid', 'no such tab']);
-  const noId = await c.request({ t: 'tab.close' });
-  assert.deepEqual([noId.code, noId.message], ['tab_invalid', 'tab.close needs a tabId']);
+// Ревю F1: Mac-ът затваря таба и когато shell-ът му свърши (`exit`).
+test('tab.close и exit в shell-а затварят таба, а закаченият получава detached', async (t) => {
+  const { c, worktree, newTab } = await connect(t);
+  const assertGone = async ({ tabId, contentId }) => {
+    await waitFor(() => c.frames.some((f) => f.t === 'detached' && f.contentId === contentId), 'detached');
+    const after = worktreeOf(await c.request({ t: 'list' }), worktree.id);
+    assert.equal(after.tabs.some((x) => x.id === tabId), false);
+    assert.equal(after.layout.panes.some((p) => p.tabIds.includes(tabId)), false);
+    assert.equal((await attach(c, contentId)).t, 'error');
+  };
+  const [closing, exiting] = [await newTab(), await newTab()];
+  await attach(c, closing.contentId);
+  await attach(c, exiting.contentId, { keep: true });
+  const closed = await c.request({ t: 'tab.close', tabId: closing.tabId });
+  assert.deepEqual(closed, { t: 'tab.close', id: closed.id, tabId: closing.tabId, worktreeId: worktree.id });
+  await assertGone(closing);
+  const again = await c.request({ t: 'tab.close', tabId: closing.tabId });
+  assert.deepEqual([again.code, again.message], ['tab_invalid', 'no such tab'], 'вече затворен');
+  c.send({ t: 'input', contentId: exiting.contentId, b64: b64('exit\r') });
+  await assertGone(exiting);
 });
 
-test('pane.close затваря всичките му табове и pane-ът изчезва', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
-  const split = await c.request({ t: 'pane.split', paneId: worktree.layout.panes[0].id, direction: 'horizontal' });
-  await c.request({ t: 'tab.new', worktreeId: worktree.id, paneId: split.paneId });
-  const closed = await c.request({ t: 'pane.close', paneId: split.paneId });
-  assert.deepEqual(closed, { t: 'pane.close', id: closed.id, paneId: split.paneId, worktreeId: worktree.id });
-  const layout = worktreeOf(await c.request({ t: 'list' }), worktree.id).layout;
-  assert.equal(layout.panes.some((p) => p.id === split.paneId), false);
-  assert.equal(JSON.stringify(layout.groups[0].tree).includes(split.paneId), false);
-});
+/** Списъците, които Mac-ът е пратил сам. */
+const pushed = (c, mark = 0) => c.framesAfter(mark).filter((f) => f.t === 'list' && f.id === null);
 
-test('watch праща list с id null при промяна, а watch off спира', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
-  const reply = await c.request({ t: 'watch', on: true });
-  assert.deepEqual([reply.t, reply.on], ['watch', true]);
-  const tab = await c.request({ t: 'tab.new', worktreeId: worktree.id });
-  const pushed = () => c.frames.filter((f) => f.t === 'list' && f.id === null);
-  await waitFor(() => pushed().some((l) => worktreeOf(l, worktree.id).tabs.some((x) => x.id === tab.tabId)), 'list с новия таб');
+test('watch праща list с id null само при промяна, а watch off спира', async (t) => {
+  const { c, worktree, newTab } = await connect(t);
+  // КЛ6: по протокола `watch` без `on` значи `on:true`; отговорът винаги носи `on`.
+  for (const request of [{ t: 'watch' }, { t: 'watch', on: true }]) {
+    const reply = await c.request(request);
+    assert.deepEqual([reply.t, reply.on], ['watch', true]);
+  }
+  await pause(700);
+  assert.equal(pushed(c).length, 0, 'без промяна');
+  const tab = await newTab();
+  await waitFor(() => pushed(c).some((l) => worktreeOf(l, worktree.id).tabs.some((x) => x.id === tab.tabId)), 'list с новия таб');
 
   await c.request({ t: 'watch', on: false });
   await pause(300);
-  const count = pushed().length;
-  await c.request({ t: 'tab.new', worktreeId: worktree.id });
+  const mark = c.frames.length;
+  await newTab();
   await pause(600);
-  assert.equal(pushed().length, count, 'след watch off няма list');
-});
-
-// КЛ6: по протокола `watch` без `on` значи `on:true`; отговорът винаги носи `on`.
-test('watch без on пуска гледането', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  await c.request({ t: 'list' });
-  const reply = await c.request({ t: 'watch' });
-  assert.deepEqual([reply.t, reply.on], ['watch', true]);
-});
-
-test('без промяна watch не праща нищо', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  await c.request({ t: 'list' });
-  await c.request({ t: 'watch', on: true });
-  await pause(700);
-  assert.equal(c.frames.filter((f) => f.t === 'list' && f.id === null).length, 0);
-});
-
-// Ревю F1: Mac-ът затваря таба, когато shell-ът му свърши (`exit`).
-test('exit в shell-а затваря таба', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
-  const tab = await c.request({ t: 'tab.new', worktreeId: worktree.id });
-  await c.request({ t: 'attach', contentId: tab.contentId, scrollback: 0 });
-  c.send({ t: 'input', contentId: tab.contentId, b64: Buffer.from('exit\r').toString('base64') });
-  await waitFor(() => c.frames.some((f) => f.t === 'detached' && f.contentId === tab.contentId), 'detached');
-  const after = worktreeOf(await c.request({ t: 'list' }), worktree.id);
-  assert.equal(after.tabs.some((x) => x.id === tab.tabId), false);
-  const again = await c.request({ t: 'attach', contentId: tab.contentId, scrollback: 0 });
-  assert.equal(again.t, 'error');
+  assert.equal(pushed(c, mark).length, 0, 'след watch off няма list');
 });
 
 // Ревю F3: строгите полета с грешен тип спират кадъра без отговор, в каквото и да е съобщение.
 test('строги полета с грешен тип спират кадъра без отговор', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
-  await c.request({ t: 'list' });
+  const { c, worktree, newTab } = await connect(t);
   await c.request({ t: 'watch', on: true });
   const dropped = [
     { t: 'watch', on: 'false' },
@@ -237,69 +192,23 @@ test('строги полета с грешен тип спират кадъра
     { t: 'list', hold: 1 },
   ];
   const ids = dropped.map((msg) => { const id = takeId(); c.send({ ...msg, id }); return id; });
-  const tab = await c.request({ t: 'tab.new', worktreeId: worktree.id });
-  await waitFor(() => c.frames.some((f) => f.t === 'list' && f.id === null && worktreeOf(f, worktree.id).tabs.some((x) => x.id === tab.tabId)),
-    'watch още тече: `on:"false"` е пропуснат');
+  const tab = await newTab();
+  await waitFor(() => pushed(c).some((l) => worktreeOf(l, worktree.id).tabs.some((x) => x.id === tab.tabId)), 'watch още тече: `on:"false"` е пропуснат');
   assert.deepEqual(c.frames.filter((f) => ids.includes(f.id)), []);
-});
-
-// Ревю F5: новият host отговаря на `list` без `id` с `id:null`.
-test('list без id получава id null', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  c.send({ t: 'list' });
-  await waitFor(() => c.frames.some((f) => f.t === 'list'), 'list');
-  assert.equal(Object.hasOwn(c.frames.find((f) => f.t === 'list'), 'id'), true);
-  assert.equal(c.frames.find((f) => f.t === 'list').id, null);
 });
 
 // Ревю F2: Mac-ът, който е бил извън линия, вижда нова връзка: `watch` трябва да се прати наново.
 test('watch свършва, когато Mac-ът излезе от линия', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const { worktree } = await firstWorktreeWithTabs(c);
-  const tab = await c.request({ t: 'tab.new', worktreeId: worktree.id });
-  await c.request({ t: 'attach', contentId: tab.contentId, scrollback: 0 });
+  const { c, newTab } = await connect(t);
+  const tab = await newTab();
+  await attach(c, tab.contentId);
   await c.request({ t: 'watch', on: true });
   const mark = c.frames.length;
-  c.send({ t: 'input', contentId: tab.contentId, b64: Buffer.from('mock-offline\r').toString('base64') });
+  c.send({ t: 'input', contentId: tab.contentId, b64: b64('mock-offline\r') });
   await waitFor(() => c.framesAfter(mark).some((f) => f.t === 'relay' && !f.hostOnline), 'Mac извън линия');
   await waitFor(() => c.framesAfter(mark).some((f) => f.t === 'relay' && f.hostOnline), 'Mac пак на линия', 10_000);
   const back = c.frames.length;
-  await c.request({ t: 'tab.new', worktreeId: worktree.id });
+  await newTab();
   await pause(700);
-  assert.equal(c.framesAfter(back).some((f) => f.t === 'list' && f.id === null), false);
-});
-
-// Ревю F4: старият host не знае `paneId` и го пренебрегва, без да спира кадъра.
-test('старият host пренебрегва paneId от грешен тип', async (t) => {
-  const legacy = await startMock({ lan: false, env: { MOCK_SINGLE_HOST: '0', MOCK_OLD_RELAY: '0', MOCK_LEGACY: '1' } });
-  t.after(() => legacy.stop());
-  const c = await connect(legacy, 'default');
-  t.after(() => c.close());
-  const list = await c.request({ t: 'list' });
-  const worktree = allWorktrees(list)[0];
-  assert.equal(worktree.layout, undefined);
-  const reply = await c.request({ t: 'tab.new', worktreeId: worktree.id, paneId: 7 });
-  assert.equal(reply.t, 'tab.new');
-});
-
-// КЛ13 (974aeeb1 във fork-а): всеки таб носи `busy` — затварянето му би прекъснало програма. В
-// mock-а: таб с агент или `working` е зает, чист shell — не. Старият host го изпуска.
-test('табовете носят busy: с агент е зает, чист shell — не', async (t) => {
-  const c = await connect();
-  t.after(() => c.close());
-  const tabs = allWorktrees(await c.request({ t: 'list' })).flatMap((w) => w.tabs);
-  assert.ok(tabs.every((tab) => typeof tab.busy === 'boolean'), 'busy на всеки таб');
-  assert.ok(tabs.some((tab) => tab.agents.length > 0), 'има таб с агент');
-  for (const tab of tabs) assert.equal(tab.busy, tab.agents.length > 0 || tab.working, tab.title);
-});
-
-test('старият host не праща busy', async (t) => {
-  const legacy = await startMock({ lan: false, env: { MOCK_SINGLE_HOST: '0', MOCK_OLD_RELAY: '0', MOCK_LEGACY: '1' } });
-  t.after(() => legacy.stop());
-  const c = await connect(legacy, 'default');
-  t.after(() => c.close());
-  const tabs = allWorktrees(await c.request({ t: 'list' })).flatMap((w) => w.tabs);
-  assert.ok(tabs.length > 0 && tabs.every((tab) => !Object.hasOwn(tab, 'busy')));
+  assert.equal(pushed(c, back).length, 0);
 });

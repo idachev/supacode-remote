@@ -8,16 +8,12 @@ import org.junit.Test
 class OutputPauseTest {
 
   @Test
-  fun `без пауза изходът не се поема`() {
+  fun `само при пауза изходът се пази по ред и се връща наведнъж`() {
     val pause = OutputPause()
     assertFalse(pause.offer("aGk="))
     assertEquals(0L, pause.queuedBytes)
     assertEquals(emptyList<String>(), pause.end())
-  }
 
-  @Test
-  fun `при пауза изходът се пази по ред и се връща наведнъж`() {
-    val pause = OutputPause()
     pause.start()
     assertTrue(pause.offer("aGk="))
     assertTrue(pause.offer("eA=="))

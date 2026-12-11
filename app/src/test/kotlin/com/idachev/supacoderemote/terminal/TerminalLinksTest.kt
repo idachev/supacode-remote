@@ -8,8 +8,6 @@ import org.junit.Test
 
 class TerminalLinksTest {
 
-  private fun urls(text: String) = TerminalLinks.find(text).map { it.url }
-
   @Test
   fun `http и https адрес в реда се намира с точните краища`() {
     val text = "виж https://relay.example.com/a?b=1#c и http://10.0.2.2:8787/x"
@@ -23,39 +21,24 @@ class TerminalLinksTest {
   }
 
   @Test
-  fun `пунктуацията след адреса не е част от него`() {
-    assertEquals(listOf("https://relay.example.com/docs"), urls("Отвори https://relay.example.com/docs."))
-    assertEquals(listOf("https://relay.example.com/a"), urls("адрес: https://relay.example.com/a, после"))
-    assertEquals(listOf("https://relay.example.com/x"), urls("готово?! https://relay.example.com/x?!"))
-  }
-
-  @Test
-  fun `скоба и кавички около адреса остават извън него, скоба в самия адрес остава`() {
-    assertEquals(listOf("https://relay.example.com/a"), urls("(виж https://relay.example.com/a)"))
-    assertEquals(listOf("https://relay.example.com/a"), urls("\"https://relay.example.com/a\""))
-    assertEquals(listOf("https://relay.example.com/a"), urls("<https://relay.example.com/a>"))
-    assertEquals(listOf("https://relay.example.com/wiki/A_(b)"), urls("https://relay.example.com/wiki/A_(b)"))
-    assertEquals(listOf("https://relay.example.com/a"), urls("[https://relay.example.com/a]"))
-  }
-
-  @Test
-  fun `кирилица непосредствено около адреса и рамка от TUI не влизат в него`() {
-    assertEquals(listOf("https://relay.example.com/a"), urls("│ https://relay.example.com/a │"))
-    assertEquals(listOf("https://relay.example.com/път"), urls("адрес:https://relay.example.com/път"))
-    assertEquals(listOf("https://relay.example.com/a"), urls("https://relay.example.com/a след"))
-  }
-
-  @Test
-  fun `без host, друга схема и празно не са линкове`() {
-    assertEquals(emptyList<String>(), urls("https:// и http:///x"))
-    assertEquals(emptyList<String>(), urls("ftp://relay.example.com file:///etc/hosts javascript:alert(1)"))
-    assertEquals(emptyList<String>(), urls(""))
-  }
-
-  @Test
-  fun `схемата е без значение за малки и главни букви`() {
-    assertEquals(listOf("HTTPS://Relay.Example.com/A"), urls("HTTPS://Relay.Example.com/A"))
-  }
+  fun `пунктуация, скоби, кавички и рамка около адреса не влизат в него, а друга схема не е линк`() = listOf(
+    "Отвори https://relay.example.com/docs." to "https://relay.example.com/docs",
+    "адрес: https://relay.example.com/a, после" to "https://relay.example.com/a",
+    "готово?! https://relay.example.com/x?!" to "https://relay.example.com/x",
+    "(виж https://relay.example.com/a)" to "https://relay.example.com/a",
+    "\"https://relay.example.com/a\"" to "https://relay.example.com/a",
+    "<https://relay.example.com/a>" to "https://relay.example.com/a",
+    "[https://relay.example.com/a]" to "https://relay.example.com/a",
+    "https://relay.example.com/wiki/A_(b)" to "https://relay.example.com/wiki/A_(b)",
+    "│ https://relay.example.com/a │" to "https://relay.example.com/a",
+    "адрес:https://relay.example.com/път" to "https://relay.example.com/път",
+    // Неразделящ интервал.
+    "https://relay.example.com/a\u00a0след" to "https://relay.example.com/a",
+    "HTTPS://Relay.Example.com/A" to "HTTPS://Relay.Example.com/A",
+    "https:// и http:///x" to null,
+    "ftp://relay.example.com file:///etc/hosts javascript:alert(1)" to null,
+    "" to null,
+  ).forEach { (text, url) -> assertEquals(text, listOfNotNull(url), TerminalLinks.find(text).map { it.url }) }
 
   @Test
   fun `urlAt дава адреса само за знак в него`() {

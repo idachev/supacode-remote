@@ -15,11 +15,10 @@ import com.idachev.supacoderemote.protocol.ServerMessage
 import com.idachev.supacoderemote.protocol.SizeChanged
 import com.idachev.supacoderemote.protocol.Tab
 import com.idachev.supacoderemote.protocol.Worktree
-import com.idachev.supacoderemote.relay.HostLink
+import com.idachev.supacoderemote.testing.FakeHostLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -36,31 +35,23 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class TerminalPoolTest {
 
-  private class FakeLink : HostLink {
-    override val messages = MutableSharedFlow<ServerMessage>(extraBufferCapacity = 64)
-    override val hostSession = MutableStateFlow<Int?>(1)
-    override val hostCaps = MutableStateFlow<Set<String>?>(setOf("watch", "attach.keep"))
-    val sent = mutableListOf<ClientMessage>()
+  private class OrderedLink : FakeHostLink(caps = setOf("watch", "attach.keep")) {
 
     /** Редът на attach-овете и на detach-овете по другите пътища (ПБ1). */
     val order = mutableListOf<String>()
-    private var id = 0
 
     override fun send(message: ClientMessage): Boolean {
-      sent += message
       if (message is AttachRequest) order += "attach ${message.contentId}"
-      return true
+      return super.send(message)
     }
 
     override fun detachOtherPaths(contentId: String) {
       order += "other $contentId"
     }
-
-    override fun nextId(): Int = ++id
   }
 
   private val dispatcher = StandardTestDispatcher()
-  private val link = FakeLink()
+  private val link = OrderedLink()
   private val hostChanges = MutableStateFlow<Any?>("office")
 
   /** Часовникът на пула; отделно от времето на dispatcher-а, за замразен процес във фон. */
@@ -79,16 +70,29 @@ class TerminalPoolTest {
     runCurrent()
   }
 
+  private fun TestScope.setSession(session: Int?) {
+    link.hostSession.value = session
+    runCurrent()
+  }
+
   private fun attaches(contentId: String): List<AttachRequest> =
     link.sent.filterIsInstance<AttachRequest>().filter { it.contentId == contentId }
 
   private fun detaches(): List<String> = link.sent.filterIsInstance<DetachRequest>().map { it.contentId }
 
+  /** Показва таба, без страницата му да е нова. */
+  private fun TestScope.show(contentId: String, owner: Any = Any()): TerminalSession =
+    pool.open(contentId, owner).also { runCurrent() }
+
+  private fun TestScope.leave(contentId: String, owner: Any) {
+    pool.leave(contentId, owner)
+    runCurrent()
+  }
+
   /** Екранът на таба: страницата е готова, Mac-ът отговаря с attached. Връща собственика. */
   private fun TestScope.enter(contentId: String): Any {
     val owner = Any()
-    val session = pool.open(contentId, owner)
-    runCurrent()
+    val session = show(contentId, owner)
     session.onWebReady()
     runCurrent()
     attaches(contentId).lastOrNull()?.let { emit(Attached(it.id, contentId, 80, 24)) }
@@ -96,57 +100,64 @@ class TerminalPoolTest {
   }
 
   /** Отваряне и излизане — табът остава скрит в пула. */
-  private fun TestScope.visit(contentId: String) {
-    val owner = enter(contentId)
-    pool.leave(contentId, owner)
-    runCurrent()
-  }
+  private fun TestScope.visit(contentId: String) = leave(contentId, enter(contentId))
 
   private fun ids(): List<String> = pool.sessions.map { it.contentId }
 
   @Test
-  fun `петият таб пуска най-отдавна видяния`() = runTest(dispatcher) {
-    listOf("A", "B", "C", "D", "E").forEach { visit(it) }
-    assertEquals(listOf("A"), detaches())
-    assertEquals(listOf("E", "D", "C", "B"), ids())
-  }
-
-  @Test
-  fun `затворен от телефона таб излиза от пула веднага и без detach`() = runTest(dispatcher) {
-    visit("A")
-    visit("B")
-    pool.forget("A")
-    runCurrent()
-    assertEquals(listOf("B"), ids())
-    assertTrue(detaches().isEmpty())
-  }
-
-  @Test
-  fun `attach носи keep при attach keep в caps`() = runTest(dispatcher) {
+  fun `последните четири таба остават закачени с keep, а петият пуска най-отдавна видяния`() = runTest(dispatcher) {
     visit("A")
     assertEquals(true, attaches("A").single().keep)
-  }
+    listOf("B", "A", "B").forEach { visit(it) }
+    assertEquals("бърза смяна", emptyList<String>(), detaches())
 
-  @Test
-  fun `връщане към таб от пула не праща attach`() = runTest(dispatcher) {
-    visit("A")
-    visit("B")
     val sentBefore = link.sent.size
-    val session = pool.open("A", Any())
-    runCurrent()
-    assertEquals(sentBefore, link.sent.size)
-    assertEquals(AttachPhase.Attached(80, 24), session.state.value.phase)
+    val owner = Any()
+    assertEquals(AttachPhase.Attached(80, 24), show("A", owner).state.value.phase)
+    assertEquals("връщането е без мрежа", sentBefore, link.sent.size)
     assertEquals(listOf("A", "B"), ids())
+    leave("A", owner)
+
+    listOf("C", "D", "E").forEach { visit(it) }
+    assertEquals(listOf("B"), detaches())
+    assertEquals(listOf("E", "D", "C", "A"), ids())
   }
 
   @Test
-  fun `нова сесия прави attach само на видимия`() = runTest(dispatcher) {
+  fun `затворен или изчезнал таб излиза от пула без detach, а нов Mac го изчиства`() = runTest(dispatcher) {
+    listOf("A", "B").forEach { visit(it) }
+    enter("C")
+    pool.forget("A")
+    runCurrent()
+    assertEquals("затворен от телефона", listOf("C", "B"), ids())
+    emit(Detached("B", "session ended"))
+    assertEquals("detached за скрит", listOf("C"), ids())
+    // Видимият остава, а екранът показва „Свържи отново“.
+    emit(Detached("C", "session ended"))
+    assertEquals(listOf("C"), ids())
+    assertEquals(AttachPhase.Detached("session ended"), pool.sessions.single().state.value.phase)
+    assertTrue(detaches().isEmpty())
+    visit("D")
+    hostChanges.value = "home"
+    runCurrent()
+    assertEquals("смяна на Mac-а", emptyList<String>(), ids())
+  }
+
+  /** Видимият първо прави attach по новия път; неговият стар път спира gate-ът (АЦ2), не тук. */
+  @Test
+  fun `нова сесия прави attach на видимия и detach на скрития, а скритият — при връщане`() = runTest(dispatcher) {
     visit("A")
     enter("B")
-    link.hostSession.value = 2
-    runCurrent()
-    assertEquals(2, attaches("B").size)
-    assertEquals(1, attaches("A").size)
+    link.order.clear()
+    setSession(2)
+    assertEquals(listOf("attach B", "other A"), link.order)
+    val hidden = pool.sessions.single { it.contentId == "A" }
+    assertEquals(AttachPhase.Waiting, hidden.state.value.phase)
+    emit(SizeChanged("A", 100, 30))
+    assertEquals("size не го прави свързан", AttachPhase.Waiting, hidden.state.value.phase)
+    show("A")
+    assertEquals(listOf("attach B", "other A", "attach A"), link.order)
+    assertEquals(true, attaches("A").last().keep)
   }
 
   /** ПБ1 (ДЗ8a): relay → LAN без видим таб — скритите не текат по relay-а до следващия attached. */
@@ -155,59 +166,10 @@ class TerminalPoolTest {
     visit("A")
     visit("B")
     link.order.clear()
-    link.hostSession.value = 2
-    runCurrent()
+    setSession(2)
     assertEquals(listOf("other B", "other A"), link.order)
-    pool.open("A", Any())
-    runCurrent()
+    show("A")
     assertEquals(listOf("other B", "other A", "attach A"), link.order)
-  }
-
-  /** Видимият първо прави attach по новия път; неговият стар път спира gate-ът (АЦ2), не тук. */
-  @Test
-  fun `нова сесия - attach на видимия, после detach на скритите`() = runTest(dispatcher) {
-    visit("A")
-    enter("B")
-    link.order.clear()
-    link.hostSession.value = 2
-    runCurrent()
-    assertEquals(listOf("attach B", "other A"), link.order)
-  }
-
-  @Test
-  fun `size на скрит таб без attach не го прави свързан`() = runTest(dispatcher) {
-    visit("A")
-    val session = pool.sessions.single()
-    link.hostSession.value = 2
-    runCurrent()
-    assertEquals(AttachPhase.Waiting, session.state.value.phase)
-    emit(SizeChanged("A", 100, 30))
-    assertEquals(AttachPhase.Waiting, session.state.value.phase)
-  }
-
-  @Test
-  fun `скрит таб при връщане след нова сесия прави attach`() = runTest(dispatcher) {
-    visit("A")
-    enter("B")
-    link.hostSession.value = 2
-    runCurrent()
-    pool.open("A", Any())
-    runCurrent()
-    assertEquals(2, attaches("A").size)
-    assertEquals(true, attaches("A").last().keep)
-  }
-
-  @Test
-  fun `фон пуска скритите и ги маркира за attach`() = runTest(dispatcher) {
-    visit("A")
-    enter("B")
-    pool.backgrounded()
-    runCurrent()
-    assertEquals(listOf("A"), detaches())
-    assertEquals(listOf("B", "A"), ids())
-    pool.open("A", Any())
-    runCurrent()
-    assertEquals(2, attaches("A").size)
   }
 
   private fun listWith(vararg contentIds: String) = ListReply(
@@ -221,62 +183,36 @@ class TerminalPoolTest {
     ),
   )
 
+  /** F4: list, поискан преди таба да съществува, може да дойде след отварянето му. */
   @Test
-  fun `скрит таб, изчезнал от list, получава detach`() = runTest(dispatcher) {
+  fun `един стар list без скрития таб не го пуска, два поредни — пускат с detach`() = runTest(dispatcher) {
     visit("A")
     visit("C")
+    // Видимият B никога не е в списъка — той остава.
     enter("B")
-    // Видимият B също липсва (стар list преди новия таб) — той остава. A липсва в два поредни.
     emit(listWith("C"))
+    assertEquals(listOf("B", "C", "A"), ids())
+    // Табът се появява — броячът се нулира.
+    emit(listWith("A", "C"))
+    emit(listWith("C"))
+    assertEquals(listOf("B", "C", "A"), ids())
     emit(listWith("C"))
     assertEquals(listOf("A"), detaches())
     assertEquals(listOf("B", "C"), ids())
     // Без сесия с host-а list-ът е закъснял от стария — не се гледа.
-    link.hostSession.value = null
-    runCurrent()
-    emit(listWith())
-    emit(listWith())
+    setSession(null)
+    repeat(2) { emit(listWith()) }
     assertEquals(listOf("B", "C"), ids())
-  }
-
-  /** F4: list, поискан преди таба да съществува, може да дойде след отварянето му. */
-  @Test
-  fun `един стар list без таба не го пуска, два поредни — пускат`() = runTest(dispatcher) {
-    visit("A")
-    enter("B")
-    emit(listWith("B"))
-    assertEquals(listOf("B", "A"), ids())
-    // Табът се появява — броячът се нулира.
-    emit(listWith("A", "B"))
-    emit(listWith("B"))
-    assertEquals(listOf("B", "A"), ids())
-    emit(listWith("B"))
-    assertEquals(listOf("A"), detaches())
-    assertEquals(listOf("B"), ids())
-  }
-
-  @Test
-  fun `detached за скрит таб го маха от пула`() = runTest(dispatcher) {
-    visit("A")
-    enter("B")
-    emit(Detached("A", "session ended"))
-    assertEquals(listOf("B"), ids())
-    // За видимия — както днес: остава, а екранът показва „Свържи отново“.
-    emit(Detached("B", "session ended"))
-    assertEquals(listOf("B"), ids())
-    assertEquals(AttachPhase.Detached("session ended"), pool.sessions.single().state.value.phase)
   }
 
   @Test
   fun `attach_limit свива пула до видимия`() = runTest(dispatcher) {
     visit("A")
     visit("B")
-    val owner = Any()
-    val c = pool.open("C", owner)
+    val c = show("C")
     c.onWebReady()
     runCurrent()
-    val attachC = attaches("C").single()
-    emit(ErrorReply(attachC.id, "too many attached terminals", ErrorReply.ATTACH_LIMIT, "C"))
+    emit(ErrorReply(attaches("C").single().id, "too many attached terminals", ErrorReply.ATTACH_LIMIT, "C"))
     assertEquals(listOf("B", "A"), detaches())
     assertEquals(listOf("C"), ids())
     assertEquals(2, attaches("C").size)
@@ -287,13 +223,21 @@ class TerminalPoolTest {
     assertEquals(AttachPhase.Detached("too many attached terminals"), c.state.value.phase)
   }
 
+  // ---- без attach.keep ----
+
   @Test
-  fun `без attach keep в caps пулът е само видимият`() = runTest(dispatcher) {
+  fun `без attach keep в caps пулът е само видимият, а късно затворен стар екран не го пуска`() = runTest(dispatcher) {
     link.hostCaps.value = emptySet()
-    val ownerA = enter("A")
+    val oldOwner = enter("A")
     assertEquals(null, attaches("A").single().keep)
-    pool.leave("A", ownerA)
-    runCurrent()
+    // Новият екран на A е отворил същия таб, преди старият да се затвори.
+    val newOwner = Any()
+    val session = show("A", newOwner)
+    leave("A", oldOwner)
+    assertEquals(emptyList<String>(), detaches())
+    assertEquals(listOf("A"), ids())
+    assertTrue(session.visible)
+    leave("A", newOwner)
     assertEquals(listOf("A"), detaches())
     enter("B")
     assertEquals(listOf("B"), ids())
@@ -309,26 +253,22 @@ class TerminalPoolTest {
   }
 
   @Test
-  fun `бърза смяна не праща detach за таб от набора`() = runTest(dispatcher) {
-    listOf("A", "B", "A", "B").forEach { visit(it) }
-    assertEquals(emptyList<String>(), detaches())
+  fun `attach без keep маркира другите за attach`() = runTest(dispatcher) {
+    visit("A")
+    // Нов сокет без hello: caps още не са известни, затова attach-ът е без keep и Mac-ът
+    // откача другите по тази връзка.
+    link.hostCaps.value = null
+    enter("B")
+    assertEquals(null, attaches("B").single().keep)
+    assertEquals(listOf("B", "A"), ids())
+    show("A")
+    assertEquals(2, attaches("A").size)
   }
 
-  /** Старият екран на A се затваря чак след като новият екран на A е отворил същия таб. */
-  @Test
-  fun `късно затваряне на стар екран не пуска таба на новия`() = runTest(dispatcher) {
-    link.hostCaps.value = emptySet()
-    val oldOwner = enter("A")
-    val session = pool.open("A", Any())
-    pool.leave("A", oldOwner)
-    runCurrent()
-    assertEquals(emptyList<String>(), detaches())
-    assertEquals(listOf("A"), ids())
-    assertTrue(session.visible)
-  }
+  // ---- скрит таб ----
 
   @Test
-  fun `изходът на скрит отива в буфера, при показване в commands`() = runTest(dispatcher) {
+  fun `изходът на скрит отива в буфера, при показване в commands, а препълнен буфер прави attach`() = runTest(dispatcher) {
     visit("A")
     val session = pool.sessions.single()
     val commands = mutableListOf<TerminalCommand>()
@@ -341,34 +281,51 @@ class TerminalPoolTest {
     assertEquals(emptyList<TerminalCommand>(), commands)
     // Размерът се знае веднага (заглавието), само страницата чака.
     assertEquals(AttachPhase.Attached(100, 30), session.state.value.phase)
-    assertSame(session, pool.open("A", Any()))
-    runCurrent()
+    val owner = Any()
+    assertSame(session, show("A", owner))
     assertEquals(
       listOf(TerminalCommand.Resize(100, 30), TerminalCommand.Write("YQ=="), TerminalCommand.Write("Yg==")),
       commands,
     )
-  }
-
-  @Test
-  fun `препълнен скрит буфер прави attach при показване`() = runTest(dispatcher) {
-    visit("A")
+    leave("A", owner)
     emit(Output("A", "x".repeat(2_000)))
-    pool.open("A", Any())
-    runCurrent()
+    assertEquals(1, attaches("A").size)
+    show("A")
     assertEquals(2, attaches("A").size)
   }
 
+  /**
+   * F3: страницата на скрит таб се е заредила чак след като екранът е излязъл. Attach оттук би
+   * бил без keep при неизвестни caps и би спрял видимия — тръгва при показване.
+   */
   @Test
-  fun `attach без keep маркира другите за attach`() = runTest(dispatcher) {
-    visit("A")
-    // Нов сокет без hello: caps още не са известни, затова attach-ът е без keep и Mac-ът
-    // откача другите по тази връзка.
-    link.hostCaps.value = null
-    enter("B")
-    assertEquals(null, attaches("B").single().keep)
-    assertEquals(listOf("B", "A"), ids())
-    pool.open("A", Any())
+  fun `страница, заредена докато табът е скрит, не прави attach`() = runTest(dispatcher) {
+    val owner = Any()
+    val a = pool.open("A", owner)
+    leave("A", owner)
+    a.onWebReady()
     runCurrent()
+    assertEquals(emptyList<AttachRequest>(), attaches("A"))
+    show("A")
+    assertEquals(1, attaches("A").size)
+  }
+
+  // ---- фон и памет ----
+
+  @Test
+  fun `фон пуска скритите, а връщане преди 5 min ги оставя в пула за нов attach`() = runTest(dispatcher) {
+    visit("A")
+    enter("B")
+    pool.backgrounded()
+    runCurrent()
+    assertEquals(listOf("A"), detaches())
+    advanceTimeBy(TerminalPool.BACKGROUND_SHRINK_MS - 60_000)
+    now = TerminalPool.BACKGROUND_SHRINK_MS - 60_000
+    pool.foregrounded()
+    advanceTimeBy(120_000)
+    runCurrent()
+    assertEquals(listOf("B", "A"), ids())
+    show("A")
     assertEquals(2, attaches("A").size)
   }
 
@@ -386,19 +343,6 @@ class TerminalPoolTest {
     assertEquals(listOf("B"), ids())
   }
 
-  @Test
-  fun `връщане преди 5 min не свива пула`() = runTest(dispatcher) {
-    visit("A")
-    enter("B")
-    pool.backgrounded()
-    advanceTimeBy(TerminalPool.BACKGROUND_SHRINK_MS - 60_000)
-    now = TerminalPool.BACKGROUND_SHRINK_MS - 60_000
-    pool.foregrounded()
-    advanceTimeBy(120_000)
-    runCurrent()
-    assertEquals(listOf("B", "A"), ids())
-  }
-
   /** Замразен във фон процес не върти таймери: часовникът решава при връщането. */
   @Test
   fun `след 5 min във фон по часовника пулът се свива при връщане`() = runTest(dispatcher) {
@@ -413,40 +357,16 @@ class TerminalPoolTest {
 
   @Test
   fun `недостиг на памет свива пула, скриването на UI не`() {
-    assertTrue(TerminalPool.shrinksOnTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
-    assertTrue(TerminalPool.shrinksOnTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
-    assertTrue(TerminalPool.shrinksOnTrim(ComponentCallbacks2.TRIM_MEMORY_MODERATE))
-    assertTrue(TerminalPool.shrinksOnTrim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
-    assertFalse(TerminalPool.shrinksOnTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
-    assertFalse(TerminalPool.shrinksOnTrim(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
-    assertFalse(TerminalPool.shrinksOnTrim(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
-  }
-
-  /**
-   * F3: страницата на скрит таб се е заредила чак след като екранът е излязъл. Attach оттук би
-   * бил без keep при неизвестни caps и би спрял видимия — тръгва при показване.
-   */
-  @Test
-  fun `страница, заредена докато табът е скрит, не прави attach`() = runTest(dispatcher) {
-    val owner = Any()
-    val a = pool.open("A", owner)
-    pool.leave("A", owner)
-    runCurrent()
-    a.onWebReady()
-    runCurrent()
-    assertEquals(emptyList<AttachRequest>(), attaches("A"))
-    pool.open("A", Any())
-    runCurrent()
-    assertEquals(1, attaches("A").size)
-  }
-
-  @Test
-  fun `смяна на Mac-а изчиства пула`() = runTest(dispatcher) {
-    visit("A")
-    enter("B")
-    hostChanges.value = "home"
-    runCurrent()
-    assertEquals(emptyList<String>(), ids())
-    assertFalse(pool.sessions.any())
+    listOf(
+      ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+      ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+      ComponentCallbacks2.TRIM_MEMORY_MODERATE,
+      ComponentCallbacks2.TRIM_MEMORY_COMPLETE,
+    ).forEach { assertTrue("$it", TerminalPool.shrinksOnTrim(it)) }
+    listOf(
+      ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE,
+      ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+      ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+    ).forEach { assertFalse("$it", TerminalPool.shrinksOnTrim(it)) }
   }
 }

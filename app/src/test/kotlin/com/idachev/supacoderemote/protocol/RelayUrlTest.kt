@@ -8,52 +8,39 @@ import org.junit.Test
 class RelayUrlTest {
 
   @Test
-  fun `https става wss и http става ws`() {
-    assertEquals("wss://relay.example.com/client", RelayUrl.clientUrl("https://relay.example.com"))
-    assertEquals("ws://10.0.2.2:8787/client", RelayUrl.clientUrl("http://10.0.2.2:8787"))
-    assertEquals("ws://10.0.2.2:8787/client", RelayUrl.clientUrl("ws://10.0.2.2:8787/"))
-    assertEquals("wss://h/client", RelayUrl.clientUrl("  WSS://h  "))
+  fun `адресът на relay-а става wss или ws към client, а без схема или host е грешка`() = listOf(
+    "https://relay.example.com" to "wss://relay.example.com/client",
+    "http://10.0.2.2:8787" to "ws://10.0.2.2:8787/client",
+    "ws://10.0.2.2:8787/" to "ws://10.0.2.2:8787/client",
+    "  WSS://h  " to "wss://h/client",
+    // client в края не се удвоява.
+    "https://h/client" to "wss://h/client",
+    "https://h/sub/" to "wss://h/sub/client",
+    "" to null,
+    "relay.example.com" to null,
+    "ftp://h" to null,
+    "https://" to null,
+  ).forEach { (base, url) -> assertEquals("'$base'", url, RelayUrl.clientUrl(base)) }
+
+  @Test
+  fun `избраният Mac отива кодиран в host, а без избор query няма`() {
+    assertEquals("wss://relay.example.com/client?host=3f9a0c1d2e4b5a69", RelayUrl.clientUrl("https://relay.example.com", "3f9a0c1d2e4b5a69"))
+    assertEquals("ws://10.0.2.2:8787/client?host=default", RelayUrl.clientUrl("http://10.0.2.2:8787/client", "default"))
+    assertEquals("wss://h/client?host=a%26b%3Dc%20%D0%B4", RelayUrl.clientUrl("https://h", "a&b=c д"))
+    assertEquals("wss://h/client", RelayUrl.clientUrl("https://h", null))
   }
 
   @Test
-  fun `client в края не се удвоява`() {
-    assertEquals("wss://h/client", RelayUrl.clientUrl("https://h/client"))
-    assertEquals("wss://h/sub/client", RelayUrl.clientUrl("https://h/sub/"))
-  }
-
-  @Test
-  fun `празен адрес и непозната схема са грешка`() {
-    assertNull(RelayUrl.clientUrl(""))
-    assertNull(RelayUrl.clientUrl("relay.example.com"))
-    assertNull(RelayUrl.clientUrl("ftp://h"))
-    assertNull(RelayUrl.clientUrl("https://"))
-  }
-
-  @Test
-  fun `ключ за връзка без схема е https`() {
-    assertEquals(
-      RelaySettings("https://relay.example.com", "abcde-fghij-klmno-pqrst-uvwxy-z2345"),
-      ConnectionKey.parse("  relay.example.com/abcde-fghij-klmno-pqrst-uvwxy-z2345\n"),
-    )
-  }
-
-  @Test
-  fun `ключ за връзка към локален relay пази схемата и порта`() {
-    val parsed = ConnectionKey.parse("http://10.0.2.2:8787/test-key")!!
-    assertEquals(RelaySettings("http://10.0.2.2:8787", "test-key"), parsed)
-    assertEquals("ws://10.0.2.2:8787/client", RelayUrl.clientUrl(parsed.baseUrl))
-    assertEquals("http://10.0.2.2:8787", ConnectionKey.relayLabel(parsed.baseUrl))
-  }
-
-  @Test
-  fun `ключът е след последната наклонена черта`() {
-    assertEquals(RelaySettings("https://relay.example.com/sub", "k"), ConnectionKey.parse("relay.example.com/sub/k"))
-  }
-
-  @Test
-  fun `липсваща част е грешка`() {
+  fun `ключът за връзка е адрес, по подразбиране https, и ключ след последната наклонена черта`() {
+    listOf(
+      "  relay.example.com/abcde-fghij-klmno-pqrst-uvwxy-z2345\n" to
+        RelaySettings("https://relay.example.com", "abcde-fghij-klmno-pqrst-uvwxy-z2345"),
+      "http://10.0.2.2:8787/test-key" to RelaySettings("http://10.0.2.2:8787", "test-key"),
+      "relay.example.com/sub/k" to RelaySettings("https://relay.example.com/sub", "k"),
+    ).forEach { (text, settings) -> assertEquals(text, settings, ConnectionKey.parse(text)) }
     listOf("", "relay.example.com", "relay.example.com/", "/abc", "https:///abc", "https://abc", "ftp://h/k", " / ")
       .forEach { assertNull("трябва да е грешка: '$it'", ConnectionKey.parse(it)) }
+    assertEquals("http://10.0.2.2:8787", ConnectionKey.relayLabel("http://10.0.2.2:8787"))
   }
 
   @Test
@@ -64,17 +51,5 @@ class RelayUrlTest {
     val local = RelaySettings("http://10.0.2.2:8787", "test-key")
     assertEquals("http://10.0.2.2:8787/test-key", ConnectionKey.format(local))
     assertEquals(local, ConnectionKey.parse(ConnectionKey.format(local)))
-  }
-
-  @Test
-  fun `избраният Mac отива в host, а без избор query няма`() {
-    assertEquals("wss://relay.example.com/client?host=3f9a0c1d2e4b5a69", RelayUrl.clientUrl("https://relay.example.com", "3f9a0c1d2e4b5a69"))
-    assertEquals("ws://10.0.2.2:8787/client?host=default", RelayUrl.clientUrl("http://10.0.2.2:8787/client", "default"))
-    assertEquals("wss://h/client", RelayUrl.clientUrl("https://h", null))
-  }
-
-  @Test
-  fun `id на Mac-а се кодира в query-то`() {
-    assertEquals("wss://h/client?host=a%26b%3Dc%20%D0%B4", RelayUrl.clientUrl("https://h", "a&b=c д"))
   }
 }

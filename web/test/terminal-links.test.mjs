@@ -3,8 +3,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findUrls, isWebUrl, wrappedLine } from '../public/terminal-links.js';
 
-const urls = (text) => findUrls(text).map((u) => u.url);
-
 test('http и https адрес в реда се намира с точните краища', () => {
   const text = 'виж https://relay.example.com/a?b=1#c и http://10.0.2.2:8787/x';
   assert.deepEqual(findUrls(text), [
@@ -13,34 +11,26 @@ test('http и https адрес в реда се намира с точните �
   ]);
 });
 
-test('пунктуацията след адреса не е част от него', () => {
-  assert.deepEqual(urls('Отвори https://relay.example.com/docs.'), ['https://relay.example.com/docs']);
-  assert.deepEqual(urls('адрес: https://relay.example.com/a, после'), ['https://relay.example.com/a']);
-  assert.deepEqual(urls('готово?! https://relay.example.com/x?!'), ['https://relay.example.com/x']);
-});
-
-test('скоба и кавички около адреса остават извън него, скоба в самия адрес остава', () => {
-  assert.deepEqual(urls('(виж https://relay.example.com/a)'), ['https://relay.example.com/a']);
-  assert.deepEqual(urls('"https://relay.example.com/a"'), ['https://relay.example.com/a']);
-  assert.deepEqual(urls('<https://relay.example.com/a>'), ['https://relay.example.com/a']);
-  assert.deepEqual(urls('https://relay.example.com/wiki/A_(b)'), ['https://relay.example.com/wiki/A_(b)']);
-  assert.deepEqual(urls('[https://relay.example.com/a]'), ['https://relay.example.com/a']);
-});
-
-test('кирилица непосредствено около адреса и рамка от TUI не влизат в него', () => {
-  assert.deepEqual(urls('│ https://relay.example.com/a │'), ['https://relay.example.com/a']);
-  assert.deepEqual(urls('адрес:https://relay.example.com/път'), ['https://relay.example.com/път']);
-  assert.deepEqual(urls('https://relay.example.com/a след'), ['https://relay.example.com/a']);
-});
-
-test('без host, друга схема и празно не са линкове', () => {
-  assert.deepEqual(urls('https:// и http:///x'), []);
-  assert.deepEqual(urls('ftp://relay.example.com file:///etc/hosts javascript:alert(1)'), []);
-  assert.deepEqual(urls(''), []);
-});
-
-test('схемата е без значение за малки и главни букви', () => {
-  assert.deepEqual(urls('HTTPS://Relay.Example.com/A'), ['HTTPS://Relay.Example.com/A']);
+test('пунктуация, скоби, кавички и рамка около адреса не влизат в него, а друга схема не е линк', () => {
+  const cases = [
+    ['Отвори https://relay.example.com/docs.', 'https://relay.example.com/docs'],
+    ['адрес: https://relay.example.com/a, после', 'https://relay.example.com/a'],
+    ['готово?! https://relay.example.com/x?!', 'https://relay.example.com/x'],
+    ['(виж https://relay.example.com/a)', 'https://relay.example.com/a'],
+    ['"https://relay.example.com/a"', 'https://relay.example.com/a'],
+    ['<https://relay.example.com/a>', 'https://relay.example.com/a'],
+    ['[https://relay.example.com/a]', 'https://relay.example.com/a'],
+    ['https://relay.example.com/wiki/A_(b)', 'https://relay.example.com/wiki/A_(b)'],
+    ['│ https://relay.example.com/a │', 'https://relay.example.com/a'],
+    ['адрес:https://relay.example.com/път', 'https://relay.example.com/път'],
+    // Неразделящ интервал.
+    ['https://relay.example.com/a\u00a0след', 'https://relay.example.com/a'],
+    ['HTTPS://Relay.Example.com/A', 'HTTPS://Relay.Example.com/A'],
+    ['https:// и http:///x'],
+    ['ftp://relay.example.com file:///etc/hosts javascript:alert(1)'],
+    [''],
+  ];
+  for (const [text, ...urls] of cases) assert.deepEqual(findUrls(text).map((u) => u.url), urls, text);
 });
 
 test('isWebUrl пуска само http и https с host', () => {

@@ -24,7 +24,7 @@ class TerminalStreamGateTest {
 
   private fun out(marker: String) = Output("c1", marker)
 
-  private fun attached(id: Int) = Attached(id = id, contentId = "c1", cols = 80, rows = 24)
+  private fun attached(id: Int, contentId: String = "c1") = Attached(id = id, contentId = contentId, cols = 80, rows = 24)
 
   private fun deliver(source: Any, message: ServerMessage): Boolean = gate.accept(source, message).deliver
 
@@ -34,9 +34,13 @@ class TerminalStreamGateTest {
     assertTrue(deliver(relay, out("relay-screen")))
   }
 
-  /** F3: старият поток тече до `attached` на новия — няма дупка преди redraw-а. */
+  /**
+   * F3: старият поток тече до `attached` на новия — няма дупка преди redraw-а. F1: кадър по стария
+   * след това (на път преди detach-а) не стига до екрана. F2: при обратния път старият поток не се
+   * смесва с новия attach преди неговия redraw.
+   */
   @Test
-  fun `relay изходът тече, докато LAN attach-ът не отговори`() {
+  fun `relay, LAN и пак relay — потокът сменя пътя чак с attached по новия`() {
     attachedOnRelay()
     gate.attachSent(lan, 2, "c1")
     assertTrue(deliver(relay, out("relay-gap")))
@@ -45,28 +49,14 @@ class TerminalStreamGateTest {
     assertTrue(handoff.deliver)
     // Чак сега relay attach-ът спира.
     assertEquals(listOf(relay to "c1"), handoff.detach)
-  }
 
-  /** F1: кадър по relay-а след LAN `attached` (на път преди detach-а) не стига до екрана. */
-  @Test
-  fun `след LAN attached relay кадрите се изхвърлят, включително detached`() {
-    attachedOnRelay()
-    gate.attachSent(lan, 2, "c1")
-    gate.accept(lan, attached(2))
     assertFalse(deliver(relay, out("relay-late")))
     assertFalse(deliver(relay, SizeChanged("c1", 100, 30)))
     assertFalse(deliver(relay, Detached("c1", "stream ended")))
     assertTrue(deliver(lan, out("lan-live")))
     // Не-терминални съобщения минават по всеки път.
     assertTrue(deliver(relay, RelayStatus(hostOnline = true)))
-  }
 
-  /** F2: след падане на LAN старият relay поток не се смесва с новия attach преди redraw-а. */
-  @Test
-  fun `след падане на LAN кадрите се приемат едва от attached на новия attach`() {
-    attachedOnRelay()
-    gate.attachSent(lan, 2, "c1")
-    gate.accept(lan, attached(2))
     gate.closed(lan)
     assertFalse(deliver(lan, out("lan-late")))
     gate.attachSent(relay, 3, "c1")
@@ -78,12 +68,17 @@ class TerminalStreamGateTest {
   }
 
   @Test
-  fun `LAN пада преди attached — relay потокът продължава`() {
+  fun `паднал път не носи нищо, а другият и новият сокет — да`() {
     attachedOnRelay()
     gate.attachSent(lan, 2, "c1")
     gate.closed(lan)
     assertFalse(deliver(lan, attached(2)))
     assertTrue(deliver(relay, out("relay-still")))
+    gate.closed(relay)
+    assertFalse(deliver(relay, out("old-socket")))
+    gate.attachSent(newRelay, 4, "c1")
+    assertTrue(deliver(newRelay, attached(4)))
+    assertTrue(deliver(newRelay, out("new")))
   }
 
   @Test
@@ -100,16 +95,6 @@ class TerminalStreamGateTest {
   }
 
   @Test
-  fun `нов relay сокет — кадрите на стария не минават`() {
-    attachedOnRelay()
-    gate.closed(relay)
-    assertFalse(deliver(relay, out("old-socket")))
-    gate.attachSent(newRelay, 4, "c1")
-    assertTrue(deliver(newRelay, attached(4)))
-    assertTrue(deliver(newRelay, out("new")))
-  }
-
-  @Test
   fun `detach по LAN спира и останалия attach по relay-а`() {
     gate.attachSent(relay, 1, "c1")
     gate.attachSent(lan, 2, "c1")
@@ -118,22 +103,12 @@ class TerminalStreamGateTest {
   }
 
   /**
-   * Нов таб: екранът му прави attach, преди закъснелият `detach` на предишния терминал
-   * (onCleared) да тръгне по същия път. Този detach е за друг терминал и не бива да спира
-   * потока на новия — иначе входът минава, а изходът се изхвърля до рестарт на аппа.
+   * Бързо A→B→A: закъснелият `detach` на стария екран A е остарял и не тръгва. А на предишния
+   * терминал (onCleared след attach-а на новия) е за друг терминал и не бива да спира потока на
+   * новия — иначе входът минава, а изходът се изхвърля до рестарт на аппа.
    */
   @Test
-  fun `закъснял detach на друг терминал не спира потока на новия`() {
-    attachedOnRelay()
-    gate.attachSent(relay, 2, "c2")
-    assertTrue(deliver(relay, Attached(id = 2, contentId = "c2", cols = 80, rows = 24)))
-    assertEquals(emptyList<Pair<Any, String>>(), gate.detachSent(relay, "c1"))
-    assertTrue(deliver(relay, Output("c2", "new-tab-prompt")))
-  }
-
-  /** Бързо A→B→A: закъснелият detach на стария екран A е остарял и не тръгва. */
-  @Test
-  fun `detach от стар екран на същия терминал е остарял`() {
+  fun `закъснял detach от стар екран или друг терминал не спира потока`() {
     attachedOnRelay()
     gate.attachSent(relay, 3, "c1")
     assertTrue(gate.isStaleDetach("c1", 1))
@@ -142,46 +117,45 @@ class TerminalStreamGateTest {
     assertTrue(deliver(relay, out("new-screen")))
     // Екран без attach за терминал без attach — detach-ът тръгва (безвреден).
     assertFalse(gate.isStaleDetach("c9", null))
+
+    gate.attachSent(relay, 4, "c2")
+    assertTrue(deliver(relay, attached(4, "c2")))
+    assertEquals(emptyList<Pair<Any, String>>(), gate.detachSent(relay, "c1"))
+    assertTrue(deliver(relay, Output("c2", "new-tab-prompt")))
+  }
+
+  /** detach по LAN, докато relay-ят носи потока: relay кадрите вече не минават. */
+  @Test
+  fun `detach по другия път спира и текущия път`() {
+    attachedOnRelay()
+    gate.attachSent(lan, 2, "c1")
+    assertEquals(listOf(relay to "c1"), gate.detachSent(lan, "c1"))
+    assertFalse(deliver(relay, out("relay-late")))
   }
 
   // ---- attach keep: няколко терминала на един път (ДЗ14–ДЗ16) ----
 
-  private fun attachedFor(id: Int, contentId: String) = Attached(id = id, contentId = contentId, cols = 80, rows = 24)
-
   /** A и B са живи по relay-а с keep: A е видимият, B — скритият. */
   private fun twoKeptOnRelay() {
     gate.attachSent(relay, 1, "A", keep = true)
-    assertTrue(deliver(relay, attachedFor(1, "A")))
+    assertTrue(deliver(relay, attached(1, "A")))
     gate.attachSent(relay, 2, "B", keep = true)
-    assertTrue(deliver(relay, attachedFor(2, "B")))
-  }
-
-  @Test
-  fun `два терминала с keep на един път текат заедно`() {
-    twoKeptOnRelay()
-    assertTrue(deliver(relay, Output("A", "a")))
-    assertTrue(deliver(relay, Output("B", "b")))
-    assertTrue(gate.isAttached("A"))
-    assertTrue(gate.isAttached("B"))
-  }
-
-  @Test
-  fun `attach без keep на пътя спира другите терминали там`() {
-    twoKeptOnRelay()
-    gate.attachSent(relay, 3, "C")
-    assertFalse(deliver(relay, Output("A", "a")))
-    assertFalse(deliver(relay, Output("B", "b")))
-    assertFalse(gate.isAttached("A"))
-    assertTrue(deliver(relay, attachedFor(3, "C")))
-    assertTrue(deliver(relay, Output("C", "c")))
+    assertTrue(deliver(relay, attached(2, "B")))
   }
 
   /** RF1: щом видимият е по LAN, по relay-а не остава нито един attach — и скритите (ДЗ8a). */
   @Test
-  fun `след LAN attached на видимия скритите на relay-а получават detach`() {
+  fun `два терминала с keep текат заедно по relay-а до LAN attached на видимия`() {
     twoKeptOnRelay()
+    assertTrue(gate.isAttached("A"))
+    assertTrue(gate.isAttached("B"))
     gate.attachSent(lan, 3, "A", keep = true)
-    val handoff = gate.accept(lan, attachedFor(3, "A"))
+    assertTrue(deliver(relay, Output("A", "gap")))
+    assertTrue(deliver(relay, Output("B", "hidden")))
+    // Кадър на A по LAN преди неговия attached (стар поток) не минава.
+    assertFalse(deliver(lan, Output("A", "early")))
+
+    val handoff = gate.accept(lan, attached(3, "A"))
     assertTrue(handoff.deliver)
     assertEquals(listOf(relay to "A", relay to "B"), handoff.detach)
     assertFalse(deliver(relay, Output("B", "hidden-late")))
@@ -191,13 +165,14 @@ class TerminalStreamGateTest {
   }
 
   @Test
-  fun `изходът на видимия по relay тече до LAN attached`() {
+  fun `attach без keep на пътя спира другите терминали там`() {
     twoKeptOnRelay()
-    gate.attachSent(lan, 3, "A", keep = true)
-    assertTrue(deliver(relay, Output("A", "gap")))
-    assertTrue(deliver(relay, Output("B", "hidden")))
-    // Кадър на A по LAN преди неговия attached (стар поток) не минава.
-    assertFalse(deliver(lan, Output("A", "early")))
+    gate.attachSent(relay, 3, "C")
+    assertFalse(deliver(relay, Output("A", "a")))
+    assertFalse(deliver(relay, Output("B", "b")))
+    assertFalse(gate.isAttached("A"))
+    assertTrue(deliver(relay, attached(3, "C")))
+    assertTrue(deliver(relay, Output("C", "c")))
   }
 
   @Test
@@ -229,11 +204,11 @@ class TerminalStreamGateTest {
   @Test
   fun `detach при смяна на пътя отменя и чакащия attach там`() {
     gate.attachSent(relay, 1, "A", keep = true)
-    assertTrue(deliver(relay, attachedFor(1, "A")))
+    assertTrue(deliver(relay, attached(1, "A")))
     gate.attachSent(relay, 2, "B", keep = true)
     gate.attachSent(lan, 3, "A", keep = true)
-    assertEquals(listOf(relay to "A", relay to "B"), gate.accept(lan, attachedFor(3, "A")).detach)
-    val late = gate.accept(relay, attachedFor(2, "B"))
+    assertEquals(listOf(relay to "A", relay to "B"), gate.accept(lan, attached(3, "A")).detach)
+    val late = gate.accept(relay, attached(2, "B"))
     assertFalse(late.deliver)
     assertEquals(emptyList<Pair<Any, String>>(), late.detach)
     assertTrue(deliver(lan, Output("A", "lan-live")))
@@ -249,9 +224,9 @@ class TerminalStreamGateTest {
     twoKeptOnRelay()
     gate.attachSent(lan, 3, "A", keep = true)
     gate.attachSent(lan, 4, "B", keep = true)
-    assertEquals(listOf(relay to "B"), gate.accept(lan, attachedFor(4, "B")).detach)
+    assertEquals(listOf(relay to "B"), gate.accept(lan, attached(4, "B")).detach)
     assertTrue(deliver(relay, Output("A", "gap")))
-    assertEquals(listOf(relay to "A"), gate.accept(lan, attachedFor(3, "A")).detach)
+    assertEquals(listOf(relay to "A"), gate.accept(lan, attached(3, "A")).detach)
     assertFalse(deliver(relay, Output("A", "late")))
     assertTrue(deliver(lan, Output("A", "lan-live")))
   }
@@ -268,10 +243,10 @@ class TerminalStreamGateTest {
     assertFalse(deliver(relay, Output("B", "hidden-late")))
     assertFalse(gate.isAttached("B"))
     assertTrue(deliver(relay, Output("A", "gap")))
-    assertEquals(listOf(relay to "A"), gate.accept(lan, attachedFor(3, "A")).detach)
+    assertEquals(listOf(relay to "A"), gate.accept(lan, attached(3, "A")).detach)
     // По текущия път нищо не се маха: hostOnline false → true на същия сокет.
     gate.attachSent(lan, 4, "C", keep = true)
-    assertTrue(deliver(lan, attachedFor(4, "C")))
+    assertTrue(deliver(lan, attached(4, "C")))
     assertEquals(emptyList<Pair<Any, String>>(), gate.takeOtherPaths("C", current = lan))
     assertTrue(deliver(lan, Output("C", "c")))
   }
@@ -282,17 +257,8 @@ class TerminalStreamGateTest {
     gate.attachSent(relay, 1, "A", keep = true)
     gate.attachSent(relay, 2, "B")
     assertFalse(gate.isAttached("A"))
-    assertFalse(deliver(relay, attachedFor(1, "A")))
-    assertTrue(deliver(relay, attachedFor(2, "B")))
+    assertFalse(deliver(relay, attached(1, "A")))
+    assertTrue(deliver(relay, attached(2, "B")))
     assertTrue(deliver(relay, Output("B", "b")))
-  }
-
-  /** detach по LAN, докато relay-ят носи потока: relay кадрите вече не минават. */
-  @Test
-  fun `detach по другия път спира и текущия път`() {
-    attachedOnRelay()
-    gate.attachSent(lan, 2, "c1")
-    assertEquals(listOf(relay to "c1"), gate.detachSent(lan, "c1"))
-    assertFalse(deliver(relay, out("relay-late")))
   }
 }

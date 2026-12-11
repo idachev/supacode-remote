@@ -30,26 +30,25 @@ class SessionGroupsTest {
     Repository(id = "r2", name = "notes-app", worktrees = listOf(wt("m2", "main"))),
   )
 
+  private fun describe(rows: List<SessionRow>) = rows.map {
+    when (it) {
+      is SessionRow.SectionHeader -> "section ${it.title}"
+      is SessionRow.SidebarGroupHeader -> "sidebar ${it.name}${if (it.collapsed) " (сгъната)" else ""}"
+      is SessionRow.RepositoryHeader -> "repo ${it.repository.name}"
+      is SessionRow.GroupHeader -> "group ${it.group.wire}"
+      is SessionRow.WorktreeRow -> "wt ${it.repositoryName?.let { n -> "$n · " }.orEmpty()}${it.worktree.id}"
+    }
+  }
+
   @Test
-  fun `групите пазят реда от host-а вътре в групата`() {
+  fun `редовете са repository, main, Закачени, Активни — в реда от host-а и без празни групи`() {
     val g = SessionGroups.of(repos).first()
     assertEquals(listOf("m"), g.main.map { it.id })
     assertEquals(listOf("p1", "p2"), g.pinned.map { it.id })
     // Непознатият статус е при активните, на мястото си.
     assertEquals(listOf("a1", "a2", "x"), g.active.map { it.id })
-  }
 
-  @Test
-  fun `редовете са repository, main, Закачени, Активни`() {
-    val rows = SessionGroups.rows(repos).map {
-      when (it) {
-        is SessionRow.SectionHeader -> "section ${it.title}"
-        is SessionRow.SidebarGroupHeader -> "sidebar ${it.name}"
-        is SessionRow.RepositoryHeader -> "repo ${it.repository.name}"
-        is SessionRow.GroupHeader -> "group ${it.group.wire}"
-        is SessionRow.WorktreeRow -> "wt ${it.worktree.id}"
-      }
-    }
+    val rows = SessionGroups.rows(repos)
     assertEquals(
       listOf(
         "repo supacode", "wt m",
@@ -57,8 +56,9 @@ class SessionGroupsTest {
         "group unpinned", "wt a1", "wt a2", "wt x",
         "repo notes-app", "wt m2",
       ),
-      rows,
+      describe(rows),
     )
+    assertEquals("ключовете са уникални", rows.size, rows.map { it.key }.toSet().size)
   }
 
   @Test
@@ -70,39 +70,14 @@ class SessionGroupsTest {
       Repository(id = "g3", name = "shop-b", group = "Work", worktrees = listOf(wt("gc", "main"))),
       Repository(id = "u2", name = "blank", group = "  ", worktrees = listOf(wt("u2m", "main"))),
     )
-    val rows = SessionGroups.rows(list).mapNotNull {
-      when (it) {
-        is SessionRow.SidebarGroupHeader -> "sidebar ${it.name}"
-        is SessionRow.RepositoryHeader -> "repo ${it.repository.name}"
-        else -> null
-      }
-    }
     assertEquals(
       listOf(
-        "repo solo", "repo blank",
-        "sidebar Work", "repo shop-a", "repo shop-b",
-        "sidebar Digital Archives", "repo archive",
+        "repo solo", "wt u", "repo blank", "wt u2m",
+        "sidebar Work", "repo shop-a", "wt ga", "repo shop-b", "wt gc",
+        "sidebar Digital Archives", "repo archive", "wt gb",
       ),
-      rows,
+      describe(SessionGroups.rows(list)),
     )
-  }
-
-  @Test
-  fun `празна група няма заглавие и ключовете са уникални`() {
-    val rows = SessionGroups.rows(repos)
-    assertEquals(rows.size, rows.map { it.key }.toSet().size)
-    val second = SessionGroups.rows(listOf(repos[1]))
-    assertEquals(0, second.count { it is SessionRow.GroupHeader })
-  }
-
-  private fun describe(rows: List<SessionRow>) = rows.map {
-    when (it) {
-      is SessionRow.SectionHeader -> "section ${it.title}"
-      is SessionRow.SidebarGroupHeader -> "sidebar ${it.name}${if (it.collapsed) " (сгъната)" else ""}"
-      is SessionRow.RepositoryHeader -> "repo ${it.repository.name}"
-      is SessionRow.GroupHeader -> "group ${it.group.wire}"
-      is SessionRow.WorktreeRow -> "wt ${it.repositoryName?.let { n -> "$n · " }.orEmpty()}${it.worktree.id}"
-    }
   }
 
   private val sidebarList = ListReply(

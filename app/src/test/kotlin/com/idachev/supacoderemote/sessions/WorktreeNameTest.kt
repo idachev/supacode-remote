@@ -11,41 +11,27 @@ import org.junit.Test
 class WorktreeNameTest {
 
   @Test
-  fun `добро име няма подсказка и интервалите около него не пречат`() {
-    assertNull(WorktreeName.hint("feature/x-1"))
-    assertNull(WorktreeName.hint("  fix-bug  "))
-    assertNull(WorktreeName.hint("поправка"))
-  }
-
-  @Test
-  fun `празно име и интервали вътре`() {
-    assertEquals("Напиши име на branch", WorktreeName.hint(""))
-    assertEquals("Напиши име на branch", WorktreeName.hint("   "))
-    assertEquals("Без интервали в името", WorktreeName.hint("a b"))
-    assertEquals("Без интервали в името", WorktreeName.hint("a\tb"))
-  }
-
-  @Test
-  fun `правилата на git които се проверяват тук`() {
-    assertTrue(WorktreeName.hint("-x")!!.contains("„-“"))
-    assertTrue(WorktreeName.hint("a..b")!!.contains("„..“"))
-    for (bad in listOf("a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b")) {
-      assertTrue(bad, WorktreeName.hint(bad)!!.startsWith("Без знаците"))
+  fun `добро име няма подсказка, а при лошо тя казва какво не е наред`() {
+    // Интервалите около името не пречат, а кирилицата е по 2 байта.
+    for (good in listOf("feature/x-1", "  fix-bug  ", "поправка", "a".repeat(200))) assertNull(good, WorktreeName.hint(good))
+    listOf(
+      "" to "^Напиши име на branch$",
+      "   " to "^Напиши име на branch$",
+      "a b" to "^Без интервали в името$",
+      "a\tb" to "^Без интервали в името$",
+      "-x" to "„-“",
+      "a..b" to "„\\.\\.“",
+      "a~b" to "^Без знаците", "a^b" to "^Без знаците", "a:b" to "^Без знаците", "a?b" to "^Без знаците",
+      "a*b" to "^Без знаците", "a[b" to "^Без знаците", "a\\b" to "^Без знаците",
+      "a/" to "завършва",
+      "a.lock" to "завършва",
+      "a".repeat(201) to "200 байта",
+      "я".repeat(101) to "200 байта",
+      "Feature-X" to "^Вече има",
+    ).forEach { (name, pattern) ->
+      val hint = WorktreeName.hint(name, existing = listOf("feature-x"))
+      assertTrue("$name: $hint", hint!!.contains(Regex(pattern)))
     }
-    assertTrue(WorktreeName.hint("a/")!!.contains("завършва"))
-    assertTrue(WorktreeName.hint("a.lock")!!.contains("завършва"))
-  }
-
-  @Test
-  fun `над 200 байта UTF-8 и кирилицата е по 2 байта`() {
-    assertNull(WorktreeName.hint("a".repeat(200)))
-    assertTrue(WorktreeName.hint("a".repeat(201))!!.contains("200 байта"))
-    assertTrue(WorktreeName.hint("я".repeat(101))!!.contains("200 байта"))
-  }
-
-  @Test
-  fun `съществуващо име или branch без значение от главни букви`() {
-    assertTrue(WorktreeName.hint("Feature-X", listOf("feature-x"))!!.startsWith("Вече има"))
     assertNull(WorktreeName.hint("feature-y", listOf("feature-x")))
   }
 
