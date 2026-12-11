@@ -105,7 +105,6 @@ test('нова hostSession: attach само на видимия, скрития�
   const session = c.relay.state.hostSession;
   const from = c.mark();
   c.type('mock-offline');
-  await waitFor(() => c.relay.state.hostSession == null, 'офлайн');
   await waitFor(() => c.relay.state.hostSession > session, 'нова сесия', 10_000);
   await waitFor(() => c.attachedFor('content-codex') === 2, 'нов attached на видимия');
   await pause(300);

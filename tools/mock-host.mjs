@@ -12,7 +12,8 @@
 //           MOCK_SINGLE_HOST=1 за един Mac „Mock Mac“ с repo-тата и LAN-а на Office Mac —
 //           тестовете на web/ тръгват направо към списъка,
 //           MOCK_ATTACH_LIMIT=<N> за друг таван на attach-овете с `keep` (16 като на Mac-а) —
-//           тестовете стигат `attach_limit` с няколко таба)
+//           тестовете стигат `attach_limit` с няколко таба,
+//           MOCK_OFFLINE_MS=<ms> за друго време на `mock-offline`)
 //
 // Няколко Mac-а (раздел „Multiple hosts“ в протокола): „Office Mac“ (repo-тата по-долу и LAN),
 // „Home Mac“ (свои repo-та и contentId-та) и „Mac mini“ (извън линия). `/client?host=<id>`
@@ -26,7 +27,7 @@
 //                   `code:"resize_failed"` / пак минават;
 //   mock-await    — агентът на този таб чака вход (`awaitingInput`), за известията;
 //   mock-busy     — агентът пак работи (`busy`);
-//   mock-offline  — host-ът „изчезва“ от relay-а за 5 s (`relay hostOnline:false`, после
+//   mock-offline  — host-ът „изчезва“ от relay-а за 5 s (MOCK_OFFLINE_MS; `relay hostOnline:false`, после
 //                   true), а WebSocket-ът на телефона остава; host-ът забравя attach-овете;
 //   mock-lan-off  — LAN endpoint-ът спира (затваря LAN връзките), `hello` вече няма `lan`;
 //   mock-lan-on   — LAN endpoint-ът тръгва пак;
@@ -80,12 +81,12 @@
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { authorized, clients, rejectUpgrade, send } from './mock-clients.mjs';
-import { KEY, OLD_RELAY, PORT } from './mock-config.mjs';
+import { KEY, OFFLINE_MS, OLD_RELAY, PORT } from './mock-config.mjs';
 import { hostList, hosts, officeHost } from './mock-hosts.mjs';
 import { lanOffer, lanWss, setLan, startLanAtBoot } from './mock-lan.mjs';
 import { sendList, watch } from './mock-list.mjs';
 import { log } from './mock-log.mjs';
-import { attach, detach, orphanHolds, resize, resizeFromMac } from './mock-sessions.mjs';
+import { attach, detach, orphanHolds, resize, resizeFromMac, stopAllSessions } from './mock-sessions.mjs';
 import { shellKind } from './mock-shell.mjs';
 import { newTab, paneClose, paneSplit, tabClose } from './mock-tabs.mjs';
 import { deleteWorktree, newWorktree, refreshWorktrees } from './mock-worktrees.mjs';
@@ -127,7 +128,7 @@ const lineCommands = {
   'mock-lan-on': () => setLan(true),
   'mock-offline': (s) => {
     setHostOnline(s.host, false);
-    setTimeout(() => setHostOnline(s.host, true), 5000);
+    setTimeout(() => setHostOnline(s.host, true), OFFLINE_MS);
   },
 };
 
@@ -321,6 +322,14 @@ wss.on('connection', (ws, hostId) => acceptClient(ws, { endpoint: 'client', host
 lanWss.on('connection', (ws) => acceptClient(ws, { endpoint: 'lan', hostId: officeHost.id, lan: true }));
 
 startLanAtBoot();
+
+// Без това shell, който още тръгва, увисва завинаги в отварянето на терминала си и държи PTY.
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+  process.on(signal, () => {
+    for (const host of hosts.values()) stopAllSessions(host);
+    process.exit();
+  });
+}
 
 server.listen(PORT, '127.0.0.1', () => log('mock host listening', {
   url: `http://127.0.0.1:${PORT}`, pty: shellKind(), emulator_key: `http://10.0.2.2:${PORT}/${KEY}`,

@@ -5,7 +5,11 @@ import { openPage } from './helpers/browser.mjs';
 import { pause, waitFor } from './helpers/mock.mjs';
 
 const { mock, page, e2e, worktree, openTab, waitLive, focusTerminal, typeInTerminal, saveKey, screenText, waitPath, inputsSince } =
-  await openPage({ build: { sha: 'e2e1234', dirty: false, startedAt: '2026-11-20T05:04:23.000Z' } });
+  await openPage({
+    // Докато Mac-ът е извън линия, тестът пише ред: под натоварване това иска време.
+    mockOptions: { env: { MOCK_OFFLINE_MS: '5000' } },
+    build: { sha: 'e2e1234', dirty: false, startedAt: '2026-11-20T05:04:23.000Z' },
+  });
 
 e2e('„Настройка“ с ключа, списъкът, LAN чипът и кой код върти уеб app-ът (УА14)', async () => {
   await saveKey();

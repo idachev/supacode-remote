@@ -12,7 +12,7 @@ description: Read before running builds or tests in several git worktrees at onc
   пуска наново, не се дебъгва.
 - **Под натоварване Gradle не вижда току-що сменени файлове** и строи със старите: след редакция —
   `UP-TO-DATE`, след `git rebase` — тест на новия код пада срещу стария (2026-12-11, `fseventsd` на
-  100 %). При съмнение: `./gradlew --no-watch-fs …` или `./build-project.sh --no-watch-fs`.
+  100 %). Затова `gradle.properties` спира следенето (`org.gradle.vfs.watch=false`); не го връщай.
 - **Нов worktree няма `node_modules`.** Преди уеб тестовете се пуска `npm install` в `tools/` и в
   `web/` на самия worktree.
 - Паралелните агенти работят върху отделни файлове. Иначе cherry-pick в общ branch дава

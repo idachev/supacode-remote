@@ -13,6 +13,8 @@ export const ROWS = 40;
 export const ATTACH_LIMIT = Number(process.env.MOCK_ATTACH_LIMIT ?? 16);
 /** Колко дълго задържан размер остава без собственик след паднала връзка. */
 export const HOLD_GRACE_MS = Number(process.env.MOCK_HOLD_GRACE_MS ?? 30_000);
+/** Колко дълго `mock-offline` държи host-а извън линия. */
+export const OFFLINE_MS = Number(process.env.MOCK_OFFLINE_MS ?? 5_000);
 export const WITH_SECTIONS = process.env.MOCK_NO_SECTIONS !== '1';
 export const OLD_RELAY = process.env.MOCK_OLD_RELAY === '1';
 export const SINGLE_HOST = process.env.MOCK_SINGLE_HOST === '1';

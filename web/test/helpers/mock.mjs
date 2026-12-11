@@ -44,7 +44,7 @@ async function launchMock({ lan = true, key = 'test-key', env = {} }) {
   const proc = spawn(process.execPath, [MOCK], {
     env: {
       ...process.env, PORT: String(port), LAN_PORT: String(lanPort), LAN_ADDRS: '127.0.0.1', LAN: lan ? '1' : '0', KEY: key,
-      MOCK_SINGLE_HOST: '1', MOCK_OLD_RELAY: '1',
+      MOCK_SINGLE_HOST: '1', MOCK_OLD_RELAY: '1', MOCK_OFFLINE_MS: '1500',
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

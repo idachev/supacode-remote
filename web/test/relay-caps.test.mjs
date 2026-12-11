@@ -106,10 +106,9 @@ test('Mac-ът изчезва от relay-а и се връща — caps чака
   const c = await connectRelay(t);
   c.host.setActive(true);
   await c.open('content-codex');
+  const mark = c.states.length;
   c.type('mock-offline');
-  await waitFor(() => !c.relay.state.hostOnline, 'офлайн');
-  assert.equal(c.relay.state.hostSession, null);
-  assert.equal(c.relay.state.caps, null);
+  await waitFor(() => c.states.slice(mark).some((s) => !s.hostOnline && s.hostSession === null && s.caps === null), 'офлайн, без сесия и caps');
   await waitFor(() => c.relay.state.hostOnline && c.relay.state.caps, 'пак онлайн, с caps от новия hello', 10_000);
   assert.deepEqual(c.relay.state.caps, MOCK_CAPS);
   await waitFor(() => c.attachedFor('content-codex') === 2, 'нов attached');

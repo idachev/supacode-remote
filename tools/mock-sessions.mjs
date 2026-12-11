@@ -69,6 +69,10 @@ export function stopSession(host, contentId) {
   s.proc.kill();
 }
 
+export function stopAllSessions(host) {
+  for (const s of host.sessions.values()) s.proc.kill();
+}
+
 /** Mac-ът сам сменя pane-а си. Задържан размер не се мени: само се запомня новият размер на Mac-а. */
 export function resizeFromMac(s, cols, rows) {
   s.mac = { cols, rows };
