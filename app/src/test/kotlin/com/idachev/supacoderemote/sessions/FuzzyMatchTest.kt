@@ -9,48 +9,39 @@ class FuzzyMatchTest {
 
   @Test
   fun `точното парче се намира навсякъде в името, без значение от главните букви`() {
-    assertTrue(FuzzyMatch.matches("feature/billing", "BILL"))
-    assertTrue(FuzzyMatch.matches("Поправка на входа", "входа"))
-    assertTrue(FuzzyMatch.matches("web-shop", "b-s"))
+    assertTrue(FuzzyMatch.matches("feature/billing", "BILL", maxErrors = 0))
+    assertTrue(FuzzyMatch.matches("Поправка на входа", "входа", maxErrors = 0))
+    assertTrue(FuzzyMatch.matches("web-shop", "b-s", maxErrors = 0))
+    assertFalse(FuzzyMatch.matches("shop", "shx", maxErrors = 0))
   }
 
   @Test
-  fun `позволените грешки растат с дължината на търсеното`() {
-    assertEquals(0, FuzzyMatch.allowedErrors("abc"))
-    assertEquals(1, FuzzyMatch.allowedErrors("abcd"))
-    assertEquals(1, FuzzyMatch.allowedErrors("abcde"))
-    assertEquals(2, FuzzyMatch.allowedErrors("abcdef"))
-    assertEquals(2, FuzzyMatch.allowedErrors("abcdefghijkl"))
+  fun `две грешки от третата буква нататък, а дотогава — точно`() {
+    assertEquals(listOf(0, 0, 0, 2, 2, 2), listOf("", "a", "ab", "abc", "abcd", "abcdefghijkl").map(FuzzyMatch::allowedErrors))
   }
 
   @Test
-  fun `кратко търсене иска точно съвпадение`() {
-    assertFalse(FuzzyMatch.matches("shop", "shx"))
-    assertTrue(FuzzyMatch.matches("shop", "hop"))
+  fun `една грешка е сменена, липсваща, излишна или разменена буква`() {
+    assertTrue(FuzzyMatch.matches("web-shop", "shap", maxErrors = 1))
+    assertTrue(FuzzyMatch.matches("web-shop", "shoop", maxErrors = 1))
+    assertTrue(FuzzyMatch.matches("supacode", "spaco", maxErrors = 1))
+    assertTrue(FuzzyMatch.matches("notes-app", "ntoes", maxErrors = 1))
+    assertFalse(FuzzyMatch.matches("web-shop", "sxap", maxErrors = 1))
   }
 
   @Test
-  fun `една грешка при 4 и 5 букви — сменена, липсваща, излишна или разменена`() {
-    assertTrue(FuzzyMatch.matches("web-shop", "shap"))
-    assertTrue(FuzzyMatch.matches("web-shop", "shoop"))
-    assertTrue(FuzzyMatch.matches("supacode", "spaco"))
-    assertTrue(FuzzyMatch.matches("notes-app", "ntoes"))
-    assertFalse(FuzzyMatch.matches("web-shop", "sxap"))
-  }
-
-  @Test
-  fun `две грешки от 6 букви нагоре`() {
+  fun `две грешки`() {
+    assertTrue(FuzzyMatch.matches("web-shop", "sxap", maxErrors = 2))
     // Липсващо „l“ и разменени „ng“.
-    assertTrue(FuzzyMatch.matches("feature/billing", "bilign"))
-    assertTrue(FuzzyMatch.matches("Remote access", "remtoe"))
-    assertTrue(FuzzyMatch.matches("resume-picker", "resme-pikcer"))
-    assertTrue(FuzzyMatch.matches("Поправка на входа", "пправкя"))
-    assertFalse(FuzzyMatch.matches("feature/billing", "bxlxxng"))
-    assertFalse(FuzzyMatch.matches("main", "billing"))
+    assertTrue(FuzzyMatch.matches("feature/billing", "bilign", maxErrors = 2))
+    assertTrue(FuzzyMatch.matches("resume-picker", "resme-pikcer", maxErrors = 2))
+    assertTrue(FuzzyMatch.matches("Поправка на входа", "пправкя", maxErrors = 2))
+    assertFalse(FuzzyMatch.matches("feature/billing", "bxlxxng", maxErrors = 2))
+    assertFalse(FuzzyMatch.matches("main", "billing", maxErrors = 2))
   }
 
   @Test
   fun `празно търсене отговаря на всичко`() {
-    assertTrue(FuzzyMatch.matches("main", ""))
+    assertTrue(FuzzyMatch.matches("main", "", maxErrors = 0))
   }
 }

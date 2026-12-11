@@ -241,6 +241,36 @@ class SessionGroupsTest {
   }
 
   @Test
+  fun `търсенето показва само най-близките — по-далечните чак ако няма по-близки`() {
+    val list = ListReply(
+      repos = listOf(
+        Repository(id = "s", name = "shop", worktrees = emptyList()),
+        Repository(id = "t", name = "ship", worktrees = emptyList()),
+        Repository(id = "u", name = "grape", worktrees = emptyList()),
+      ),
+      sections = listOf("s", "t", "u").map { SidebarSection(kind = "repository", repositoryId = it) },
+    )
+    assertEquals(listOf("repo shop"), describe(SessionGroups.rows(list, query = "shop")))
+    assertEquals("една грешка", listOf("repo shop", "repo ship"), describe(SessionGroups.rows(list, query = "shxp")))
+    assertEquals("две грешки", listOf("repo grape"), describe(SessionGroups.rows(list, query = "xxape")))
+    assertEquals("две букви са точно", emptyList<String>(), describe(SessionGroups.rows(list, query = "sx")))
+    assertEquals("без sections е същото", listOf("repo shop", "repo ship"), describe(SessionGroups.rows(list.repos, query = "shxp")))
+  }
+
+  @Test
+  fun `намерено, което не стои на екрана, не спира търсенето с грешки`() {
+    // „lost“ не е в никоя секция и точното му намиране би дало празен списък.
+    val list = ListReply(
+      repos = listOf(
+        Repository(id = "h", name = "lost", worktrees = emptyList()),
+        Repository(id = "v", name = "list", worktrees = emptyList()),
+      ),
+      sections = listOf(SidebarSection(kind = "repository", repositoryId = "v")),
+    )
+    assertEquals(listOf("repo list"), describe(SessionGroups.rows(list, query = "lost")))
+  }
+
+  @Test
   fun `worktree се намира по repository и id`() {
     assertEquals("p2", SessionGroups.findWorktree(repos, "r1", "p2")?.id)
     assertNull(SessionGroups.findWorktree(repos, "r2", "p2"))

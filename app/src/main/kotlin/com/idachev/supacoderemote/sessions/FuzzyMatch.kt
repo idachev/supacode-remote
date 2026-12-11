@@ -5,23 +5,22 @@ package com.idachev.supacoderemote.sessions
  * две разменени съседни букви (по една грешка всяка). Търсеното може да е където и да е в
  * името, както при точното търсене.
  *
- * Грешките растат с дължината на търсеното: с две грешки кратка дума би намирала почти всичко.
+ * Две грешки в кратка дума намират почти всичко, затова [SessionGroups.rows] показва само
+ * най-близките: с повече грешки търси едва ако с по-малко няма нищо.
  */
 object FuzzyMatch {
 
-  /** До 3 букви — точно; 4–5 — една грешка; от 6 нагоре — две. */
-  fun allowedErrors(query: String): Int = when {
-    query.length <= 3 -> 0
-    query.length <= 5 -> 1
-    else -> 2
-  }
+  private const val MIN_FUZZY_LENGTH = 3
+  private const val MAX_ERRORS = 2
 
-  /** Има ли в [text] парче, което се различава от [query] с най-много [allowedErrors] грешки. */
-  fun matches(text: String, query: String): Boolean {
+  /** Най-много търпимите грешки: от 3 букви нагоре — две; по-кратко се търси точно. */
+  fun allowedErrors(query: String): Int = if (query.length >= MIN_FUZZY_LENGTH) MAX_ERRORS else 0
+
+  /** Има ли в [text] парче, което се различава от [query] с най-много [maxErrors] грешки. */
+  fun matches(text: String, query: String, maxErrors: Int): Boolean {
     val q = query.lowercase()
     val t = text.lowercase()
     if (t.contains(q)) return true
-    val maxErrors = allowedErrors(q)
     return maxErrors > 0 && bestDistance(t, q) <= maxErrors
   }
 

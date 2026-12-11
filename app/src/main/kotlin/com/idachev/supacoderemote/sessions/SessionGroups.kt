@@ -75,45 +75,60 @@ object SessionGroups {
    * групиране по `status` във всеки repository. [collapsed] е изборът на телефона
    * по id на група; група без избор взима `collapsed` от Mac-а.
    *
-   * Непразно [query] оставя само намереното ([filter]). Тогава всяка група с намерено е
-   * разгъната, а групите без намерено изчезват с заглавието си: търси се, за да се стигне
-   * до worktree-то, а не до сгънато заглавие. Изборът „сгъната“ не се пипа и се връща,
+   * Непразно [query] оставя само най-близкото намерено ([closest]). Тогава всяка група с
+   * намерено е разгъната, а групите без намерено изчезват с заглавието си: търси се, за да се
+   * стигне до worktree-то, а не до сгънато заглавие. Изборът „сгъната“ не се пипа и се връща,
    * щом търсенето се изчисти.
    */
   fun rows(list: ListReply, collapsed: Map<String, Boolean> = emptyMap(), query: String = ""): List<SessionRow> =
     if (list.sections.isEmpty()) {
       rows(list.repos, collapsed, query)
     } else {
-      SectionRows(list.repos, collapsed, query.trim()).build(list.sections)
+      closest(query) { SectionRows(list.repos, collapsed, it).build(list.sections) }
     }
 
   /**
-   * Repository-тата, които отговарят на [query], без значение от главни и малки букви и с
+   * Редовете с най-малко грешки в [query], които изобщо дават редове: първо точно, после с
+   * една грешка, после с две. Иначе три букви с две грешки биха показали почти целия списък.
+   */
+  private fun closest(query: String, build: (NameSearch) -> List<SessionRow>): List<SessionRow> {
+    val q = query.trim()
+    return (0..FuzzyMatch.allowedErrors(q)).asSequence()
+      .map { build(NameSearch(q, maxErrors = it)) }
+      .firstOrNull { it.isNotEmpty() }
+      .orEmpty()
+  }
+
+  /** Търсеното и колко грешки търпи този опит на [closest]; празно [query] намира всичко. */
+  private class NameSearch(private val query: String, private val maxErrors: Int) {
+    val active = query.isNotEmpty()
+
+    fun finds(name: String): Boolean = FuzzyMatch.matches(name, query, maxErrors)
+
+    fun finds(worktree: Worktree): Boolean =
+      listOfNotNull(worktree.displayName, worktree.name, worktree.branch).any(::finds)
+  }
+
+  /**
+   * Repository-тата, които отговарят на [search], без значение от главни и малки букви и с
    * търпими грешки ([FuzzyMatch]). Намерено име на repository-то оставя всичките му
    * worktree-та; иначе остават само worktree-тата с намерено име, заглавие или branch, а
    * repository без тях отпада.
    */
-  fun filter(repos: List<Repository>, query: String): List<Repository> {
-    val q = query.trim()
-    if (q.isEmpty()) return repos
-    return repos.mapNotNull { repo ->
-      if (FuzzyMatch.matches(repo.name, q)) return@mapNotNull repo
-      val found = repo.worktrees.filter { it.matches(q) }
+  private fun filter(repos: List<Repository>, search: NameSearch): List<Repository> =
+    repos.mapNotNull { repo ->
+      if (search.finds(repo.name)) return@mapNotNull repo
+      val found = repo.worktrees.filter { search.finds(it) }
       if (found.isEmpty()) null else repo.copy(worktrees = found)
     }
-  }
 
-  private fun Worktree.matches(q: String): Boolean =
-    listOfNotNull(displayName, name, branch).any { FuzzyMatch.matches(it, q) }
-
-  /** Редовете по `sections` на sidebar-а: само repository-тата, които отговарят на [query]. */
+  /** Редовете по `sections` на sidebar-а: само repository-тата, които отговарят на [search]. */
   private class SectionRows(
     allRepos: List<Repository>,
     private val collapsed: Map<String, Boolean>,
-    private val query: String,
+    private val search: NameSearch,
   ) {
-    private val searching = query.isNotEmpty()
-    private val repos = filter(allRepos, query)
+    private val repos = filter(allRepos, search)
     private val repoById = repos.associateBy { it.id }
     private val owner = repos.flatMap { r -> r.worktrees.map { it.id to r } }.toMap()
 
@@ -151,13 +166,13 @@ object SessionGroups {
     private fun MutableList<SessionRow>.addGroup(index: Int, section: SidebarSection) {
       val id = "$index:${section.title.orEmpty()}"
       val groupRepos = section.repositoryIds.mapNotNull(repoById::get).filter(::shown)
-      if (searching && groupRepos.isEmpty()) return
-      val isCollapsed = !searching && (collapsed[id] ?: section.collapsed)
+      if (search.active && groupRepos.isEmpty()) return
+      val isCollapsed = !search.active && (collapsed[id] ?: section.collapsed)
       add(SessionRow.SidebarGroupHeader(id, section.title?.ifBlank { null } ?: "Група", isCollapsed))
       if (!isCollapsed) groupRepos.forEach { addRepository(it, "$index") }
     }
 
-    private fun shown(repo: Repository): Boolean = !searching || repo.shownWhileSearching(query)
+    private fun shown(repo: Repository): Boolean = !search.active || repo.shownWhileSearching(search)
   }
 
   /** Repository и редовете под него: `rowIds` по ред, а без тях — всичките му worktree-та. */
@@ -176,8 +191,8 @@ object SessionGroups {
    * име. Намереното worktree може да е само в Active / Pinned (не е в `rowIds`) и тогава
    * долу би стояло празно заглавие.
    */
-  private fun Repository.shownWhileSearching(query: String): Boolean =
-    FuzzyMatch.matches(name, query) || rows().isNotEmpty()
+  private fun Repository.shownWhileSearching(search: NameSearch): Boolean =
+    search.finds(name) || rows().isNotEmpty()
 
   /**
    * Групите на sidebar-а по `group` (стар host без `sections`): първо repository-тата без
@@ -198,11 +213,14 @@ object SessionGroups {
    * заглавие само ако не са празни.
    */
   fun rows(repos: List<Repository>, collapsed: Map<String, Boolean> = emptyMap(), query: String = ""): List<SessionRow> =
-    bySidebarGroup(filter(repos, query)).flatMap { (groupName, groupRepos) ->
+    closest(query) { statusRows(repos, collapsed, it) }
+
+  private fun statusRows(repos: List<Repository>, collapsed: Map<String, Boolean>, search: NameSearch): List<SessionRow> =
+    bySidebarGroup(filter(repos, search)).flatMap { (groupName, groupRepos) ->
       buildList {
         if (groupName != null) {
           val id = "group:$groupName"
-          val isCollapsed = query.isBlank() && (collapsed[id] ?: false)
+          val isCollapsed = !search.active && (collapsed[id] ?: false)
           add(SessionRow.SidebarGroupHeader(id, groupName, isCollapsed))
           if (isCollapsed) return@buildList
         }

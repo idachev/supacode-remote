@@ -1,19 +1,21 @@
 // Търсене, което търпи грешки при писане (пренесено от Android `FuzzyMatch.kt`): липсваща,
 // излишна или сменена буква и две разменени съседни букви. Търсеното може да е където и да е
-// в името. Грешките растат с дължината, иначе кратка дума би намирала почти всичко.
+// в името. Две грешки в кратка дума намират почти всичко, затова `sessionRows` показва само
+// най-близките: с повече грешки търси едва ако с по-малко няма нищо.
 
-/** До 3 букви — точно; 4–5 — една грешка; от 6 нагоре — две. */
+const MIN_FUZZY_LENGTH = 3;
+const MAX_ERRORS = 2;
+
+/** Най-много търпимите грешки: от 3 букви нагоре — две; по-кратко се търси точно. */
 export function allowedErrors(query) {
-  if (query.length <= 3) return 0;
-  if (query.length <= 5) return 1;
-  return 2;
+  return query.length >= MIN_FUZZY_LENGTH ? MAX_ERRORS : 0;
 }
 
-export function fuzzyMatches(text, query) {
+/** Има ли в `text` парче, което се различава от `query` с най-много `maxErrors` грешки. */
+export function fuzzyMatches(text, query, maxErrors) {
   const q = String(query).toLowerCase();
   const t = String(text ?? '').toLowerCase();
   if (t.includes(q)) return true;
-  const maxErrors = allowedErrors(q);
   return maxErrors > 0 && bestDistance([...t], [...q]) <= maxErrors;
 }
 

@@ -4,7 +4,7 @@
 // по `rowIds`); без тях (стар host) — групиране по `status` във всеки repository. Непознат
 // `kind` или `status` не чупи списъка: първият се прескача, вторият отива в „Активни“.
 
-import { fuzzyMatches } from './fuzzy-match.js';
+import { allowedErrors, fuzzyMatches } from './fuzzy-match.js';
 
 const STATUSES = ['main', 'pinned', 'unpinned'];
 
@@ -18,20 +18,38 @@ export function displayName(worktree) {
   return title || worktree.name;
 }
 
-function worktreeMatches(wt, q) {
-  return [displayName(wt), wt.name, wt.branch].filter(Boolean).some((s) => fuzzyMatches(s, q));
+/** Търсеното и колко грешки търпи този опит на `closest`; празно `query` намира всичко. */
+function nameSearch(query, maxErrors) {
+  return { active: query.length > 0, finds: (name) => fuzzyMatches(name, query, maxErrors) };
+}
+
+/**
+ * Редовете с най-малко грешки в `query`, които изобщо дават редове: първо точно, после с една
+ * грешка, после с две. Иначе три букви с две грешки биха показали почти целия списък.
+ */
+function closest(query, build) {
+  const q = String(query ?? '').trim();
+  const last = allowedErrors(q);
+  for (let errors = 0; errors < last; errors++) {
+    const rows = build(nameSearch(q, errors));
+    if (rows.length) return rows;
+  }
+  return build(nameSearch(q, last));
+}
+
+function worktreeMatches(wt, search) {
+  return [displayName(wt), wt.name, wt.branch].filter(Boolean).some(search.finds);
 }
 
 /**
  * Намерено име на repository-то оставя всичките му worktree-та; иначе остават само
  * worktree-тата с намерено име, заглавие или branch, а repository без тях отпада.
  */
-export function filterRepos(repos, query) {
-  const q = String(query ?? '').trim();
-  if (!q) return repos;
+function filterRepos(repos, search) {
+  if (!search.active) return repos;
   return repos.flatMap((repo) => {
-    if (fuzzyMatches(repo.name, q)) return [repo];
-    const found = (repo.worktrees ?? []).filter((wt) => worktreeMatches(wt, q));
+    if (search.finds(repo.name)) return [repo];
+    const found = (repo.worktrees ?? []).filter((wt) => worktreeMatches(wt, search));
     return found.length ? [{ ...repo, worktrees: found }] : [];
   });
 }
@@ -45,7 +63,8 @@ function repoRows(repo) {
 
 /**
  * Плоският списък. `collapsed` е изборът в браузъра по id на група; група без избор взима
- * `collapsed` от Mac-а. При търсене всяка група с намерено е разгъната, а празните изчезват.
+ * `collapsed` от Mac-а. При търсене остава само най-близкото (`closest`): всяка група с намерено
+ * е разгъната, а празните изчезват.
  *
  * Редове: `{kind:'section', id, sectionKind, title}`, `{kind:'group', id, title, collapsed}`,
  * `{kind:'repository', repository}`, `{kind:'status', repositoryId, status}`,
@@ -54,20 +73,21 @@ function repoRows(repo) {
 export function sessionRows(list, collapsed = {}, query = '') {
   const repos = Array.isArray(list?.repos) ? list.repos : [];
   const sections = Array.isArray(list?.sections) ? list.sections : [];
-  const q = String(query ?? '').trim();
-  return sections.length ? sectionRows({ repos, sections }, collapsed, q) : statusRows(repos, collapsed, q);
+  return closest(query, (search) => (sections.length
+    ? sectionRows({ repos, sections }, collapsed, search)
+    : statusRows(repos, collapsed, search)));
 }
 
 /** Общото за един списък: намереното, по id и чий е всеки worktree. */
-function sectionContext(allRepos, collapsed, query) {
-  const repos = filterRepos(allRepos, query);
+function sectionContext(allRepos, collapsed, search) {
+  const repos = filterRepos(allRepos, search);
   const owner = new Map();
   for (const r of repos) for (const w of r.worktrees ?? []) owner.set(w.id, r);
-  return { query, searching: query.length > 0, collapsed, repoById: new Map(repos.map((r) => [r.id, r])), owner };
+  return { search, collapsed, repoById: new Map(repos.map((r) => [r.id, r])), owner };
 }
 
-function sectionRows({ repos, sections }, collapsed, query) {
-  const ctx = sectionContext(repos, collapsed, query);
+function sectionRows({ repos, sections }, collapsed, search) {
+  const ctx = sectionContext(repos, collapsed, search);
   return sections.flatMap((section, index) => {
     const rowsOf = SECTION_ROWS[section?.kind];
     return rowsOf ? rowsOf(section, index, ctx) : [];
@@ -76,7 +96,7 @@ function sectionRows({ repos, sections }, collapsed, query) {
 
 /** При търсене repository-то остава само с ред за показване или с намерено име. */
 function shownWhileSearching(repo, ctx) {
-  return !ctx.searching || fuzzyMatches(repo.name, ctx.query) || repoRows(repo).length > 0;
+  return !ctx.search.active || ctx.search.finds(repo.name) || repoRows(repo).length > 0;
 }
 
 function repositoryRows(repo, section) {
@@ -104,8 +124,8 @@ function groupRepos(section, ctx) {
 function groupRows(section, index, ctx) {
   const id = `${index}:${section.title ?? ''}`;
   const repos = groupRepos(section, ctx);
-  if (ctx.searching && repos.length === 0) return [];
-  const collapsed = !ctx.searching && (ctx.collapsed[id] ?? section.collapsed === true);
+  if (ctx.search.active && repos.length === 0) return [];
+  const collapsed = !ctx.search.active && (ctx.collapsed[id] ?? section.collapsed === true);
   const header = { kind: 'group', id, title: (section.title ?? '').trim() || 'Група', collapsed };
   return collapsed ? [header] : [header, ...repos.flatMap((r) => repositoryRows(r, String(index)))];
 }
@@ -148,11 +168,11 @@ function statusRepositoryRows(repo) {
 }
 
 /** Резервният списък без `sections`: групи по `group`, после основен / закачени / активни. */
-function statusRows(allRepos, collapsed, query) {
-  return bySidebarGroup(filterRepos(allRepos, query)).flatMap(([name, repos]) => {
+function statusRows(allRepos, collapsed, search) {
+  return bySidebarGroup(filterRepos(allRepos, search)).flatMap(([name, repos]) => {
     if (name === null) return repos.flatMap(statusRepositoryRows);
     const id = `group:${name}`;
-    const isCollapsed = !query && (collapsed[id] ?? false);
+    const isCollapsed = !search.active && (collapsed[id] ?? false);
     const header = { kind: 'group', id, title: name, collapsed: isCollapsed };
     return isCollapsed ? [header] : [header, ...repos.flatMap(statusRepositoryRows)];
   });

@@ -4,18 +4,20 @@ import assert from 'node:assert/strict';
 import { allowedErrors, fuzzyMatches } from '../public/fuzzy-match.js';
 import { findTab, sessionRows, worktreeOrder } from '../public/session-groups.js';
 
-test('грешките растат с дължината на търсеното', () => {
-  assert.deepEqual(['abc', 'abcd', 'abcde', 'abcdef'].map(allowedErrors), [0, 1, 1, 2]);
+test('две грешки от третата буква нататък, а дотогава — точно', () => {
+  assert.deepEqual(['', 'a', 'ab', 'abc', 'abcd', 'abcdefghijkl'].map(allowedErrors), [0, 0, 0, 2, 2, 2]);
 });
 
 test('търсене с грешки, размяна и кирилица', () => {
-  assert.equal(fuzzyMatches('supacode', 'code'), true);
-  assert.equal(fuzzyMatches('supacode', 'sup'), true);
-  assert.equal(fuzzyMatches('supacode', 'spa'), false);
-  assert.equal(fuzzyMatches('remote-access', 'remtoe'), true);
-  assert.equal(fuzzyMatches('remote-access', 'rmote'), true);
-  assert.equal(fuzzyMatches('remote-access', 'zzzzzz'), false);
-  assert.equal(fuzzyMatches('Работа', 'работ'), true);
+  assert.equal(fuzzyMatches('supacode', 'code', 0), true);
+  assert.equal(fuzzyMatches('supacode', 'spa', 0), false);
+  assert.equal(fuzzyMatches('supacode', 'spa', 1), true);
+  assert.equal(fuzzyMatches('remote-access', 'remtoe', 1), true);
+  assert.equal(fuzzyMatches('remote-access', 'rmote', 1), true);
+  assert.equal(fuzzyMatches('web-shop', 'sxap', 1), false);
+  assert.equal(fuzzyMatches('web-shop', 'sxap', 2), true);
+  assert.equal(fuzzyMatches('remote-access', 'zzzzzz', 2), false);
+  assert.equal(fuzzyMatches('Работа', 'работ', 0), true);
 });
 
 const wt = (id, status, extra = {}) => ({ id, name: id, branch: id, status, tabs: [], ...extra });
@@ -47,6 +49,25 @@ test('изборът в браузъра разгъва групата', () => {
 test('търсенето разгъва групата с намерено и маха останалото', () => {
   assert.deepEqual(shape(sessionRows({ repos, sections }, {}, 'shop')), ['group:Work', 'repo:r2', 'wt:s-main']);
   assert.deepEqual(shape(sessionRows({ repos, sections }, {}, 'w-pin')), ['section:Pinned', 'wt:w-pin']);
+});
+
+test('търсенето показва само най-близките — по-далечните чак ако няма по-близки', () => {
+  const named = ['shop', 'ship', 'grape'].map((name) => ({ id: name, name, worktrees: [] }));
+  const list = { repos: named, sections: named.map((r) => ({ kind: 'repository', repositoryId: r.id })) };
+  const found = (query, from = list) => shape(sessionRows(from, {}, query));
+  assert.deepEqual(found('shop'), ['repo:shop']);
+  assert.deepEqual(found('shxp'), ['repo:shop', 'repo:ship']);
+  assert.deepEqual(found('xxape'), ['repo:grape']);
+  assert.deepEqual(found('sx'), []);
+  assert.deepEqual(found('shxp', { repos: named }), ['repo:shop', 'repo:ship']);
+});
+
+test('намерено, което не стои на екрана, не спира търсенето с грешки', () => {
+  const list = {
+    repos: [{ id: 'h', name: 'lost', worktrees: [] }, { id: 'v', name: 'list', worktrees: [] }],
+    sections: [{ kind: 'repository', repositoryId: 'v' }],
+  };
+  assert.deepEqual(shape(sessionRows(list, {}, 'lost')), ['repo:v']);
 });
 
 test('без sections — групи по group и основен, закачени, активни', () => {
