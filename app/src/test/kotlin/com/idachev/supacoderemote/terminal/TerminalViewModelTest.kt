@@ -652,6 +652,23 @@ class TerminalViewModelTest {
     assertEquals(listOf("картинка", "картинка", "виж ги"), arrived())
     advanceTimeBy(TerminalViewModel.ENTER_DELAY_MS + 1)
     assertEquals(listOf("картинка", "картинка", "виж ги", "\r"), arrived())
+    assertEquals("помни се за докосване на миниатюрата ѝ, същата — веднъж", 1, pool.sentTo("c1").size)
+  }
+
+  @Test
+  fun `отказана картинка не се помни, а с неизвестен изход — да`() = runTest(dispatcher) {
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    attached()
+    vm.setLiveKeys(true)
+    vm.addImages(listOf(Photo))
+    runCurrent()
+    emit(ErrorReply(link.sent.filterIsInstance<ImagePasteRequest>().last().id, "отказ", code = "image_failed", contentId = "c1"))
+    assertEquals(0, pool.sentTo("c1").size)
+    vm.addImages(listOf(Photo))
+    runCurrent()
+    store.clear()
+    runCurrent()
+    assertEquals("екранът е затворен преди отговора", 1, pool.sentTo("c1").size)
   }
 
   @Test

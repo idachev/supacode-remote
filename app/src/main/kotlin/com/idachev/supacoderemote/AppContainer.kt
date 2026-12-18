@@ -4,7 +4,9 @@ import android.content.Context
 import android.util.Log
 import com.idachev.supacoderemote.alerts.AgentAlerts
 import com.idachev.supacoderemote.images.AndroidImageReducer
+import com.idachev.supacoderemote.images.AndroidPixelReader
 import com.idachev.supacoderemote.images.ImageReducer
+import com.idachev.supacoderemote.images.OriginalFinder
 import com.idachev.supacoderemote.protocol.ErrorReply
 import com.idachev.supacoderemote.relay.RelayClient
 import com.idachev.supacoderemote.sessions.ListWatch
@@ -75,6 +77,9 @@ class AppContainer(context: Context) {
 
   /** Смалява картинките преди пращане (`image.paste`). */
   val imageReducer: ImageReducer = AndroidImageReducer(context.contentResolver)
+
+  /** Голямата картинка за докосната миниатюра в терминала. */
+  val originalFinder: OriginalFinder = OriginalFinder(reader = AndroidPixelReader())
 
   /** Последният размер, премерен от терминала; с него тръгва нов таб (АН1). */
   val terminalGrid: TerminalGridMemory = TerminalGridMemory()

@@ -5,7 +5,7 @@
 // selectStart / selectMove / selectEnd (от дългото натискане в Android), selectRange /
 // copySelection / clearSelection (от лентата за маркиране), tap (тап за линковете); страницата вика
 // SupaBridge.ready(), text(), copy(), selection(), selectionGone(), overscroll(), input(),
-// height(), rowHeight(), grid(), gridEstimate(), tapText() и tapUrl().
+// height(), rowHeight(), grid(), gridEstimate(), tapText(), tapUrl() и tapImage().
 //
 // Размерът на терминала е винаги този на Mac-а (cols × rows от `attached` и `size`).
 // Страницата никога не го сменя сама: вместо това подбира шрифта така, че всички колони
@@ -571,16 +571,30 @@
     return afterStart && beforeEnd;
   }
 
+  function onScreen(p) {
+    var rect = screenElement().getBoundingClientRect();
+    return p.x >= rect.left && p.x < rect.right && p.y >= rect.top && p.y < rect.bottom;
+  }
+
+  function tapUrlAt(cell) {
+    var osc = oscUrlAt(cell);
+    if (osc !== null && bridge.tapUrl) bridge.tapUrl(osc);
+    return osc !== null;
+  }
+
+  function tapImageAt(p, cell) {
+    // cellAt дава крайната клетка и за място извън терминала.
+    var image = onScreen(p) ? images.at(cell) : null;
+    if (image !== null && bridge.tapImage) bridge.tapImage(image);
+    return image !== null;
+  }
+
   window.supa.tap = function (x, y) {
     // Тап при маркирано само маха маркираното.
     if (reported !== null || selectAnchor) return;
     var p = clientPoint(x, y);
     var cell = cellAt(p.x, p.y);
-    var osc = oscUrlAt(cell);
-    if (osc !== null) {
-      if (bridge.tapUrl) bridge.tapUrl(osc);
-      return;
-    }
+    if (tapUrlAt(cell) || tapImageAt(p, cell)) return;
     var line = wrappedLineAt(cell);
     if (line.index >= 0 && /https?:\/\//i.test(line.text) && bridge.tapText) bridge.tapText(line.text, line.index);
   };

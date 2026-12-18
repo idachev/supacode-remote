@@ -169,6 +169,14 @@
     });
   }
 
+  function pngOf(bitmap) {
+    var canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }
+
   // ---- Картинките на един терминал ----
 
   /** [screenElement] дава елемента на xterm.js с клетките; canvas-ът е в него и се мести с него. */
@@ -200,6 +208,20 @@
 
   TerminalImages.prototype.get = function (id) {
     return this.images.get(id);
+  };
+
+  /**
+   * Картинката в клетката { col, row } на буфера като PNG (base64); празно — данните ѝ ги няма, null — там няма
+   * картинка или още се декодира. PNG-то е ново, за да не се декодира чуждото извън sandbox-а на страницата.
+   */
+  TerminalImages.prototype.at = function (cell) {
+    var line = this.term.buffer.active.getLine(cell.row);
+    var place = null;
+    for (var x = 0; line && x <= cell.col; x++) place = locate(line.getCell(x), place);
+    if (!place) return null;
+    var image = this.images.get(place.id);
+    if (!image) return '';
+    return image.bitmap ? pngOf(image.bitmap) : null;
   };
 
   TerminalImages.prototype.place = function (id, cols, rows) {

@@ -56,6 +56,7 @@ class PageCallbacks(
   val onGrid: (cols: Int, rows: Int) -> Unit,
   val onGridEstimate: (cols: Int, rows: Int) -> Unit,
   val onSelection: (TerminalSelection?) -> Unit,
+  val onImageTap: (b64: String) -> Unit,
 )
 
 /**
@@ -193,6 +194,12 @@ class TerminalPageView(private val appContext: Context, private val readyWithout
       main.post { openInBrowser(context, url) }
     }
 
+    /** Тап върху картинка в изхода: тя като PNG (base64) или празно, ако данните ѝ ги няма. */
+    @JavascriptInterface
+    fun tapImage(b64: String) {
+      main.post { callbacks?.onImageTap?.invoke(b64) }
+    }
+
     /** Тап по OSC 8 линк (`supa.tap`): адресът от последователността, не от текста. */
     @JavascriptInterface
     fun tapUrl(url: String) {
@@ -259,6 +266,7 @@ fun TerminalWebView(
   onGridEstimate: (cols: Int, rows: Int) -> Unit = { _, _ -> },
   fontSize: Int = TextSize.FIT,
   onSelection: (TerminalSelection?) -> Unit = {},
+  onImageTap: (b64: String) -> Unit = {},
   /**
    * Празен ред горе и долу (височината на един ред от страницата): на цял екран заобленият
    * екран и камерата иначе режат буквите на крайните редове.
@@ -268,6 +276,7 @@ fun TerminalWebView(
   val context = LocalContext.current
   val currentOnReady by rememberUpdatedState(onReady)
   val currentOnText by rememberUpdatedState(onText)
+  val currentOnImageTap by rememberUpdatedState(onImageTap)
   val currentOnCopy by rememberUpdatedState(onCopy)
   val currentOnOverscroll by rememberUpdatedState(onOverscroll)
   val currentOnInput by rememberUpdatedState(onInput)
@@ -291,6 +300,7 @@ fun TerminalWebView(
       onGrid = { cols, rows -> currentOnGrid(cols, rows) },
       onGridEstimate = { cols, rows -> currentOnGridEstimate(cols, rows) },
       onSelection = { currentOnSelection(it) },
+      onImageTap = { currentOnImageTap(it) },
     )
   }
   val webView = page.webView

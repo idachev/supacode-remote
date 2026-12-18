@@ -29,6 +29,27 @@ class TerminalImagesTest {
   }
 
   @Test
+  fun `пратените от телефона са по таб, в общ таван, и си отиват с таба`() {
+    val images = TerminalImages(sentCapBytes = 25)
+    val (first, second, third) = List(3) { i -> ByteArray(10) { i.toByte() } }
+    images.addSent("A", first)
+    images.addSent("B", second)
+    images.addSent("A", first.copyOf())
+    assertEquals("същата е веднъж", 1, images.sentTo("A").size)
+    images.addSent("A", third)
+    assertEquals("най-старата излиза", emptyList<ByteArray>(), images.sentTo("B"))
+    assertEquals(setOf("A"), images.contentIds())
+    images.retainOnly(setOf("A"))
+    assertEquals(2, images.sentTo("A").size)
+    images.forget("A")
+    assertEquals(emptyList<ByteArray>(), images.sentTo("A"))
+    images.addSent("A", ByteArray(100))
+    assertEquals("по-голяма от тавана остава сама", 1, images.sentTo("A").size)
+    images.clear()
+    assertEquals(emptySet<String>(), images.contentIds())
+  }
+
+  @Test
   fun `място и изтриване важат за своята картинка и своя таб`() {
     val images = TerminalImages()
     images.accept("A", image(1))

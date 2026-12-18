@@ -76,6 +76,7 @@ import com.idachev.supacoderemote.TerminalKey
 import com.idachev.supacoderemote.images.UriImage
 import com.idachev.supacoderemote.sessions.findTab
 import com.idachev.supacoderemote.terminal.AttachPhase
+import com.idachev.supacoderemote.terminal.ImageViewerViewModel
 import com.idachev.supacoderemote.terminal.OutputPause
 import com.idachev.supacoderemote.terminal.TerminalUiState
 import com.idachev.supacoderemote.terminal.TerminalViewModel
@@ -100,6 +101,10 @@ fun TerminalScreen(key: TerminalKey, onBack: () -> Unit) {
     )
   }
   val state by vm.state.collectAsStateWithLifecycle()
+  val viewer = viewModel(key = "images ${key.contentId}") {
+    ImageViewerViewModel(container.notices, container.originalFinder) { container.terminalPool.sentTo(key.contentId) }
+  }
+  val viewed by viewer.viewed.collectAsStateWithLifecycle()
   // Табът е видим, докато екранът е в композицията (и след завъртане); иначе е скрит в пула.
   DisposableEffect(vm) {
     vm.onShown()
@@ -179,6 +184,7 @@ fun TerminalScreen(key: TerminalKey, onBack: () -> Unit) {
         },
         fontSize = textSize,
         onSelection = vm::onSelection,
+        onImageTap = viewer::onTap,
         // Цял екран (без горната лента и полето за писане): по един празен ред горе и долу.
         rowPadding = !state.bars.topBar && !state.bars.input,
       )
@@ -216,6 +222,7 @@ fun TerminalScreen(key: TerminalKey, onBack: () -> Unit) {
     }
   }
   copyText?.let { text -> CopyTextDialog(text = text, onDismiss = { copyText = null }) }
+  viewed?.let { ImageViewerDialog(it, onDismiss = viewer::close) }
 }
 
 /** Чисти полето, щом редът с картинки от него е тръгнал. */

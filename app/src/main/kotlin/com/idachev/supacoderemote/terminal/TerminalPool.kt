@@ -130,6 +130,11 @@ class TerminalPool(
     images.forget(contentId)
   }
 
+  /** Картинка, пратена от телефона към таба. */
+  fun rememberSent(contentId: String, jpeg: ByteArray) = images.addSent(contentId, jpeg)
+
+  fun sentTo(contentId: String): List<ByteArray> = images.sentTo(contentId)
+
   /** Недостиг на памет: остават само видимият терминал и неговите картинки. */
   fun trimMemory() {
     shrinkToVisible()

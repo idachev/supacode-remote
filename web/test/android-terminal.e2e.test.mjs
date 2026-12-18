@@ -27,7 +27,7 @@ async function openTerminal(t) {
   await page.addInitScript(() => {
     window.told = [];
     const tell = (name) => (...args) => window.told.push([name, ...args]);
-    window.SupaBridge = Object.fromEntries(['ready', 'text', 'copy', 'selection', 'selectionGone', 'tapText'].map((n) => [n, tell(n)]));
+    window.SupaBridge = Object.fromEntries(['ready', 'text', 'copy', 'selection', 'selectionGone', 'tapText', 'tapImage'].map((n) => [n, tell(n)]));
   });
   await page.goto(pathToFileURL(PAGE).href);
   const supa = (name, ...args) => page.evaluate(([n, a]) => { window.supa[n](...a); }, [name, args]);
@@ -41,6 +41,11 @@ async function openTerminal(t) {
       return supa('resize', cols, rows);
     },
     write: (text) => supa('write', b64(text)),
+    /** Тап в средата на клетка; Android дава пиксели на екрана, не CSS. */
+    tap: async (x, y) => supa('tap', ...await page.evaluate(([cx, cy, cols, rows]) => {
+      const r = document.querySelector('.xterm-screen').getBoundingClientRect();
+      return [r.left + ((cx + 0.5) * r.width) / cols, r.top + ((cy + 0.5) * r.height) / rows].map((css) => css * devicePixelRatio);
+    }, [x, y, ...grid])),
     /** Какво е нарисувано в средата на клетка: червено, синьо, друго („рамка“) или нищо. */
     at: (x, y) => page.evaluate(([cx, cy, cols, rows]) => {
       const canvas = document.querySelector('.terminal-images');
@@ -233,6 +238,35 @@ e2e('при копиране пренесеният ред пази празно
   assert.deepEqual(await term.told('text'), [`abc${' '.repeat(37)}def`]);
 });
 
+e2e('тап върху картинка я дава на приложението, а до нея — не', async (t) => {
+  const term = await openTerminal(t);
+  await term.supa('showImage', ID, await halves(term.page, 800, 400), 8, 2);
+  await term.write(`горе\r\n  ${imageRow(0, 8)}\r\n  ${imageRow(1, 8)}\r\n\x1b[38;5;42m${cell(0, 0)}${OFF}`);
+  await waitFor(async () => (await term.at(3, 1)) === 'червено', 'картинката');
+  const tapped = () => term.page.evaluate(() => window.told.filter((m) => m[0] === 'tapImage').map((m) => m[1]));
+  await term.tap(1, 1);
+  await term.tap(10, 1);
+  await term.tap(3, 0);
+  assert.deepEqual(await tapped(), []);
+  await term.tap(9, 2);
+  const size = await term.page.evaluate(async (png) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    return [image.width, image.height];
+  }, (await tapped())[0]);
+  // Страницата държи картинката до 512 px.
+  assert.deepEqual(size, [512, 256]);
+  await term.tap(0, 3);
+  assert.equal((await tapped())[1], '', 'без данни');
+  // Вдясно от по-тесен терминал е празно, макар най-близката клетка да е картинка.
+  await term.supa('fontSize', 8);
+  await term.write(`\x1b[5;33H${imageRow(0, 8)}`);
+  await waitFor(async () => (await term.at(33, 4)) === 'червено', 'картинката до края');
+  await term.tap(45, 4);
+  assert.equal((await tapped()).length, 2, 'извън терминала');
+});
+
 e2e('копирането и линковете виждат празно място вместо клетките', async (t) => {
   const term = await openTerminal(t);
   await term.write(`преди\r\n${imageRow(0, 4)}\r\n${imageRow(1, 4)} https://example.com/a\r\nслед`);
@@ -241,10 +275,6 @@ e2e('копирането и линковете виждат празно мяс
   await term.supa('selectRange', 0, 1, 39, 3);
   await term.supa('copySelection');
   assert.deepEqual(await term.told('copy'), ['\n     https://example.com/a\nслед']);
-  const point = await term.page.evaluate(() => {
-    const r = document.querySelector('.xterm-screen').getBoundingClientRect();
-    return [(r.left + (10.5 * r.width) / 40) * 3, (r.top + (2.5 * r.height) / 10) * 3];
-  });
-  await term.supa('tap', ...point);
+  await term.tap(10, 2);
   assert.deepEqual(await term.told('tapText'), ['     https://example.com/a'.padEnd(40), 10]);
 });

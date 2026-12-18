@@ -238,7 +238,14 @@ class TerminalViewModel(
     paster.awaitReady()?.let { return it }
     cancelJump()
     session.endPause(OutputPause.EndReason.Input)
-    return paster.paste(image)
+    var outcome: ImageOutcome = ImageOutcome.Unknown
+    try {
+      outcome = paster.paste(image)
+      return outcome
+    } finally {
+      // При неизвестен изход, и след затворен екран, картинката пак може да е стигнала.
+      if (outcome !is ImageOutcome.Refused) pool.rememberSent(contentId, image.jpeg)
+    }
   }
 
   /**
