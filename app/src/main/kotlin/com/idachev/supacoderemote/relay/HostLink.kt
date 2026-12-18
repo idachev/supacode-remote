@@ -3,6 +3,7 @@ package com.idachev.supacoderemote.relay
 import com.idachev.supacoderemote.protocol.ClientMessage
 import com.idachev.supacoderemote.protocol.DetachRequest
 import com.idachev.supacoderemote.protocol.ServerMessage
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,13 @@ interface HostLink {
 
   /** `false`, ако връзката не е горе: тогава съобщението не е тръгнало. */
   fun send(message: ClientMessage): Boolean
+
+  /**
+   * Както [send], но с връзката, по която е тръгнало съобщението: тя свършва, щом отговор по нея вече
+   * не може да дойде (сокетът падна или Mac-ът изчезна от relay-а). [hostSession] не стига: при паднал
+   * LAN relay-ят поема веднага, а при relay → LAN старият сокет още носи отговора. `null` — не е тръгнало.
+   */
+  fun sendTracked(message: ClientMessage): Job?
 
   /**
    * `detach` от екрана, чийто последен `attach` е [lastAttachId] (`null` — не е правил).

@@ -53,6 +53,10 @@ in the fork.
   nearest thing to ⌘K on the Mac), PgUp, PgDn, Home, End, Enter, `!` and `/`. PgUp/PgDn go to the
   program (Claude Code scrolls its own history with them); separate buttons scroll the phone's
   own scrollback.
+- **Images**: pick from the gallery or paste an image. It waits as a thumbnail in the input field
+  and goes out with the text when you press „Прати“ (send); with live keys on it goes at once. The
+  phone shrinks it and drops its metadata, the Mac pastes its path, and Claude Code and Codex show
+  `[Image #N]`. Needs Android 9 and a Mac that supports `image.paste`.
 - **Close tab**: ✕ at the far right of the key row closes the tab on the Mac (`tab.close`, like
   ⌘W), always after a confirmation. Shown only when the Mac supports it.
 - **Live keys**: a mode where every key from the phone keyboard goes to the terminal at once,

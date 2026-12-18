@@ -255,6 +255,8 @@ const DECODERS = {
   'worktree.delete': (o) => (isStr(o.worktreeId)
     ? { t: 'worktree.delete', id: optId(o.id), worktreeId: o.worktreeId, repositoryId: isStr(o.repositoryId) ? o.repositoryId : '' }
     : null),
+  // Пътят на картинката е написан в терминала.
+  'image.paste': (o) => (isStr(o.contentId) ? { t: 'image.paste', id: optId(o.id), contentId: o.contentId } : null),
   // `code` (напр. `resize_failed`) и `contentId` са незадължителни: стар host ги изпуска, а
   // непознат `code` страницата показва като обикновена грешка с `message`.
   error: (o) => ({

@@ -2,6 +2,7 @@ package com.idachev.supacoderemote.relay
 
 import com.idachev.supacoderemote.protocol.AttachRequest
 import com.idachev.supacoderemote.protocol.ErrorReply
+import com.idachev.supacoderemote.protocol.ImagePasteRequest
 import com.idachev.supacoderemote.protocol.ListRequest
 import com.idachev.supacoderemote.protocol.Output
 import com.idachev.supacoderemote.protocol.WatchRequest
@@ -207,6 +208,30 @@ class RelayLanTest {
     assertEquals(setOf("watch"), relay.hostCaps.value)
     relay.send(ListRequest(9))
     assertEquals("без нов hello", """{"t":"list","id":9}""", next(fromClientOnRelay))
+  }
+
+  /** Отговорът идва само по връзката на заявката: при relay → LAN тя е отворена, а при паднал LAN — не. */
+  @Test
+  fun `проследената заявка знае кога е паднала нейната връзка, а не само сесията`() = runBlocking<Unit> {
+    relayServer.enqueue(relayHost(lanJson()))
+    val relay = client()
+    relay.path.await(LinkPath.RELAY)
+    val viaRelay = relay.sendTracked(ImagePasteRequest(1, "c", "AQ=="))!!
+    lanServer.enqueue(lanHost())
+    relay.path.await(LinkPath.LAN)
+    val viaLan = relay.sendTracked(ImagePasteRequest(2, "c", "AQ=="))!!
+    nextMatching(fromClientOnLan, "\"id\":2")
+    assertTrue("relay сокетът остава отворен", viaRelay.isActive)
+
+    lanSocket!!.close(1001, "bye")
+    relay.path.await(LinkPath.RELAY)
+    withTimeout(5_000) { viaLan.join() }
+    assertTrue(viaRelay.isActive)
+
+    relaySocket!!.send("""{"t":"relay","hostOnline":false}""")
+    withTimeout(5_000) { viaRelay.join() }
+    relay.setForeground(false)
+    assertNull(relay.sendTracked(ImagePasteRequest(3, "c", "AQ==")))
   }
 
   /**

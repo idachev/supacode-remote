@@ -17,6 +17,7 @@ import com.idachev.supacoderemote.settings.HostSelection
 import com.idachev.supacoderemote.settings.MemoryHostSelection
 import com.idachev.supacoderemote.settings.RelaySettings
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -144,6 +145,9 @@ class RelayClient(
    */
   private val capsBySocket = HashMap<Any, Set<String>>()
 
+  /** Жив сокет → краят на връзката за [sendTracked]. Пази се с [lock]. */
+  private val connections = HashMap<Any, CompletableJob>()
+
   private val _hostCaps = MutableStateFlow<Set<String>?>(null)
   override val hostCaps: StateFlow<Set<String>?> = _hostCaps.asStateFlow()
 
@@ -267,6 +271,15 @@ class RelayClient(
     }
   }
 
+  override fun sendTracked(message: ClientMessage): Job? {
+    val text = ProtocolCodec.encode(message)
+    // Под lock-а: краят на връзката също минава през него и не може да изпревари записването ѝ.
+    synchronized(lock) {
+      val via = sendTextVia(text) ?: return null
+      return connections.getOrPut(via) { Job() }
+    }
+  }
+
   /** `attach` / `detach`: [gate] научава по кой сокет е тръгнала заявката. */
   private fun sendStreamRequest(message: ClientMessage, text: String): Boolean {
     // Под streamLock-а: отговорът по пътя не може да бъде решен, преди gate да знае за заявката.
@@ -360,11 +373,17 @@ class RelayClient(
     }
   }
 
-  private fun forgetCaps(source: Any) {
+  /** Mac-ът вече не отговаря по [source]: сокетът падна или host-ът изчезна от relay-а. */
+  private fun hostGoneFrom(source: Any) {
     synchronized(lock) {
-      capsBySocket.remove(source)
+      hostGoneFromLocked(source)
       publishCapsLocked(_path.value)
     }
+  }
+
+  private fun hostGoneFromLocked(source: Any) {
+    capsBySocket.remove(source)
+    connections.remove(source)?.complete()
   }
 
   private fun socketFor(route: LinkPath): Any? = when (route) {
@@ -421,6 +440,8 @@ class RelayClient(
     closeLanLocked()
     // Новата връзка почва без caps и без watch: Mac-ът ги е забравил заедно със старата.
     capsBySocket.clear()
+    connections.values.forEach { it.complete() }
+    connections.clear()
     watchSocket = null
     _hostOnline.value = false
     updateRouteLocked()
@@ -465,7 +486,7 @@ class RelayClient(
       keepalive.cancel()
       if (socket === ws) socket = null
       sourceClosed(ws)
-      forgetCaps(ws)
+      hostGoneFrom(ws)
       // Нормално затваряне при отиване във фон; при вече паднала връзка не прави нищо.
       ws.close(1000, null)
       setHostOnline(false, attempt.number)
@@ -570,7 +591,7 @@ class RelayClient(
     }
     // Mac-ът може да се върне с друга версия: до новия `hello` caps не са известни, а първият
     // attach е без keep (ДЗ8b).
-    if (!online) forgetCaps(webSocket)
+    if (!online) hostGoneFrom(webSocket)
     setHostOnline(online, attempt)
   }
 
@@ -692,7 +713,7 @@ class RelayClient(
     override fun onClosed(session: LanSession, reason: String) {
       sourceClosed(session)
       synchronized(lock) {
-        capsBySocket.remove(session)
+        hostGoneFromLocked(session)
         if (lan !== session) return
         lan = null
         lanKeepalive?.cancel()

@@ -154,6 +154,18 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   (`sendLine`): Claude Code и Codex приемат бързо дошло парче като paste и `\r` в него
   става нов ред, а не „изпрати“.
 - Предложение („Предложи“) само пълни полето. **Никога** не се праща само.
+- **Картинки** (`image.paste`, само ако е в `caps` на текущия сокет и табът не е `readOnly`; не се гледа
+  `tabs[].agents` — Codex не е там преди първия си prompt). Извън „Живи клавиши“ картинката е миниатюра
+  в полето и **нищо не тръгва до „Прати“** (решение на собственика, 2026-12-18); при „Живи клавиши“ тръгва
+  веднага, без Enter. Kotlin и JS са с еднакви правила и тестове: `ImageComposer` / `image-composer.js`,
+  `ImageSizing` / `image-sizing.js`. Дизайн: `docs/plans/2026-12-18-image-paste-design.md`.
+- Галерията е друг екран и **къса връзката**: картинката чака нов `attached` и `caps` (`ImagePaster`,
+  30 s), а launcher-ът е в `TerminalScreen`, не в бутона, който изчезва с `caps`.
+- Полето за ред е `OutlinedTextField` с `TextFieldState` (`LineField`): `contentReceiver` (картинки от
+  clipboard-а и от клавиатурата) не работи с варианта с `value`. Приемникът връща частите, които не са
+  картинки — иначе paste на текст спира.
+- Картинката минава само през `ImageDecoder` (Android 9+), който сам завърта по EXIF. Не добавяй
+  `ExifInterface` отгоре: снимката би се завъртяла два пъти.
 - xterm.js е в `app/src/main/assets/terminal/` (5.5.0). Без CDN по време на работа.
 - Маркиране за копиране: дългото натискане се хваща в Android (`GestureDetector` в
   `TerminalWebView`), не в страницата — Chromium прекъсва докосването на страницата
@@ -237,7 +249,9 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   `http://10.0.2.2:8787/test-key`.
   Таб-овете са истински shell-ове; в лога на mock-а се вижда всеки вход като текст и hex.
   `mock-resize` и `mock-offline`, написани в таб, пробват `size` и изчезващ host;
-  `mock-await` / `mock-busy` сменят агента на таба за известията.
+  `mock-await` / `mock-busy` сменят агента на таба за известията; `mock-image-fail` /
+  `mock-image-silent` / `mock-image-ok` — отговорът на `image.paste` (картинката е във временна папка,
+  пътят ѝ е в лога).
 - Mock-ът знае и съобщенията на отдалечения клиент в Supacode (branch `remote-client-host` на
   fork-а): `caps`, `attach keep` (16, `attach_limit`), `layout` (минимален модел в
   `tools/mock-layout.mjs`), `watch`, `tab.close`, `pane.split`, `pane.close`, `tab.new paneId`,
@@ -276,6 +290,9 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   стар, `attach_limit`). Без
   страница всички живи терминали получават `detach` (отклонение от ДЗ24: без зрител не тече нищо).
   Вход, `resize` и `suggest` — само към видимия. Тестове: `kept-terminals.test.mjs` и e2e.
+- Картинките се смаляват в страницата (canvas). Каквото браузърът не чете (HEIC в Chrome), минава през
+  `POST /image/jpeg` на локалния сървър (`sips` на macOS, `Host` и `Origin` както `/ws`). Картинка, име
+  на файл и `b64` не се логват.
 - xterm.js не отговаря на въпросите на програмата (parser hooks в `public/terminal.js`): отговаря
   Ghostty на Mac-а.
 - Линковете (http/https и OSC 8) се отварят с клик в нов таб: link provider в `public/terminal.js`,

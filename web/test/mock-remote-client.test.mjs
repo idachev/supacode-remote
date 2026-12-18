@@ -24,7 +24,7 @@ test('hello има всички caps на host-а, а list без id получ�
   const c = await connectTo(t, mock);
   c.send({ t: 'hello', v: 1 });
   const hello = await waitFor(() => c.frames.find((f) => f.t === 'hello'), 'hello');
-  assert.deepEqual(hello.caps, ['attach.keep', 'watch', 'layout', 'tab.close', 'pane.split', 'pane.close', 'resize.hold']);
+  assert.deepEqual(hello.caps, ['attach.keep', 'watch', 'layout', 'tab.close', 'pane.split', 'pane.close', 'resize.hold', 'image.paste']);
   c.send({ t: 'list' });
   const list = await waitFor(() => c.frames.find((f) => f.t === 'list'), 'list');
   assert.ok(Object.hasOwn(list, 'id'));

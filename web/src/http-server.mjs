@@ -12,12 +12,16 @@ import { WebSocketServer } from 'ws';
 import { BrowserLink } from './browser-link.mjs';
 import { ConfigStore } from './config-store.mjs';
 import { HostController } from './host-controller.mjs';
+import { readBody, toJpeg } from './image-convert.mjs';
 import { RelayClient } from './relay-client.mjs';
 import { silentLogger } from './log.mjs';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = join(WEB_DIR, 'public');
 const XTERM_DIR = join(WEB_DIR, 'node_modules', '@xterm', 'xterm');
+
+/** Картинка от 2 MiB е ~2,8 MB в base64. */
+const MAX_PAGE_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -73,7 +77,30 @@ async function serveStatic(req, res) {
   }
 }
 
-/** Само `localhost:<port>` и `127.0.0.1:<port>`; за WebSocket-а и `Origin` от същите. */
+/** `POST /image/jpeg`: картинка, която браузърът не чете, обратно като JPEG; 415 — не я чете и Mac-ът. */
+async function convertImage(req, res, log) {
+  const bytes = await readBody(req);
+  try {
+    const jpeg = await toJpeg(bytes);
+    return res.writeHead(200, { 'Content-Type': 'image/jpeg', ...SECURITY_HEADERS }).end(jpeg);
+  } catch (error) {
+    log.warn('image.convert_failed', { bytes: bytes.length, error });
+    return res.writeHead(415).end();
+  }
+}
+
+/** Заявките на страницата — само за `localhost`; картинка — и само от страница със същия адрес. */
+function pageRequest({ guard, log }) {
+  return (req, res) => {
+    if (!guard.host(req)) return res.writeHead(403).end('forbidden');
+    if (req.method !== 'POST' || req.url !== '/image/jpeg') return serveStatic(req, res);
+    if (!guard.origin(req)) return res.writeHead(403).end('forbidden');
+    // Прекъснато или твърде голямо качване: `req` вече е затворен и отговор не може да тръгне.
+    return convertImage(req, res, log).catch(() => res.destroy());
+  };
+}
+
+/** Само `localhost:<port>` и `127.0.0.1:<port>`; за WebSocket-а и картинките и `Origin` от същите. */
 function localGuard(portOf) {
   const hosts = () => [`localhost:${portOf()}`, `127.0.0.1:${portOf()}`];
   return {
@@ -110,8 +137,8 @@ export function createServer({ port = 8790, configDir, relayTiming, log = silent
   const { relay, host, link } = createClient({ configDir, relayTiming, log, build });
   let boundPort = port;
   const guard = localGuard(() => boundPort);
-  const server = createHttpServer((req, res) => (guard.host(req) ? serveStatic(req, res) : res.writeHead(403).end('forbidden')));
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+  const server = createHttpServer(pageRequest({ guard, log }));
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAGE_MESSAGE_BYTES });
   server.on('upgrade', pageUpgrade({ wss, guard, link, log }));
 
   const listen = async () => {

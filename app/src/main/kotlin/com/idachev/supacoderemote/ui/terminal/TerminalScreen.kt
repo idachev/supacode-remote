@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +33,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,13 +67,14 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.idachev.supacoderemote.Notices
 import com.idachev.supacoderemote.TerminalKey
+import com.idachev.supacoderemote.images.UriImage
+import com.idachev.supacoderemote.sessions.findTab
 import com.idachev.supacoderemote.terminal.AttachPhase
 import com.idachev.supacoderemote.terminal.OutputPause
 import com.idachev.supacoderemote.terminal.TerminalUiState
@@ -87,6 +94,8 @@ fun TerminalScreen(key: TerminalKey, onBack: () -> Unit) {
       notices = container.notices,
       contentId = key.contentId,
       pool = container.terminalPool,
+      imageReducer = container.imageReducer,
+      tabReadOnly = { container.sessions.repos.value.findTab(key.contentId)?.readOnly == true },
       overscrollToProgram = { container.settingsStore.overscrollToProgram.value },
     )
   }
@@ -110,7 +119,11 @@ fun TerminalScreen(key: TerminalKey, onBack: () -> Unit) {
   // клавиатурата излиза, а не при всяко показване (напр. след завъртане с разпънато поле).
   var focusInput by remember { mutableIntStateOf(0) }
   // Текстът в полето живее тук, а не в InputBar: прибраното поле не губи неизпратеното.
-  val field = rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+  val field = rememberTextFieldState()
+  ClearSentLine(state.lineSent, field, vm)
+  // Тук, а не при бутона: докато галерията е отворена, връзката пада и бутонът изчезва с `caps`, а с
+  // него би се изгубил и изборът.
+  val openGallery = rememberGallery(vm)
   val focusManager = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
   val collapseInput = {
@@ -136,7 +149,8 @@ fun TerminalScreen(key: TerminalKey, onBack: () -> Unit) {
         vm = vm,
         focusRequest = focusInput,
         onCollapse = collapseInput,
-        fieldState = field,
+        field = field,
+        onPickImages = openGallery,
         ctrlSticky = state.ctrlSticky,
         liveKeys = state.liveKeys,
         suggesting = state.suggesting,
@@ -197,14 +211,30 @@ fun TerminalScreen(key: TerminalKey, onBack: () -> Unit) {
           modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
         )
       }
-      // „Пауза“: изходът се задържа, докато има маркирано; чипът казва колко е чакащото.
-      state.pausedBytes?.let { bytes ->
-        PauseChip(bytes, modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
-      }
+      TerminalChips(state.pausedBytes, vm, modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
       PhaseOverlay(state.phase, onReattach = vm::reattach, modifier = Modifier.align(Alignment.Center))
     }
   }
   copyText?.let { text -> CopyTextDialog(text = text, onDismiss = { copyText = null }) }
+}
+
+/** Чисти полето, щом редът с картинки от него е тръгнал. */
+@Composable
+private fun ClearSentLine(lineSent: Boolean, field: TextFieldState, vm: TerminalViewModel) {
+  LaunchedEffect(lineSent) {
+    if (!lineSent) return@LaunchedEffect
+    field.clearText()
+    vm.onLineCleared()
+  }
+}
+
+/** Отваря галерията; избраното отива при [vm], и ако междувременно екранът е създаден наново. */
+@Composable
+private fun rememberGallery(vm: TerminalViewModel): () -> Unit {
+  val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+    if (uris.isNotEmpty()) vm.addImages(uris.map { UriImage(it) })
+  }
+  return { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 
 /** Горната лента (заглавие, размер, „Назад“, „Копирай“) и банерът за връзката. */
@@ -357,17 +387,30 @@ private fun FloatingBarButton(
   }
 }
 
-/** Малкият чип „Пауза · 12 KB“ горе върху терминала; в Compose, за да не расте с zoom-а. */
+/**
+ * „Пауза“: изходът се задържа, докато има маркирано, и чипът казва колко чака. Докъде са картинките
+ * също е тук, а не в полето: вижда се и при прибрано поле.
+ */
 @Composable
-private fun PauseChip(bytes: Long, modifier: Modifier = Modifier) {
+private fun TerminalChips(pausedBytes: Long?, vm: TerminalViewModel, modifier: Modifier) {
+  val images by vm.images.collectAsStateWithLifecycle()
+  Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = modifier) {
+    pausedBytes?.let { TerminalChip("Пауза · ${OutputPause.formatSize(it)}", tag = "pause-chip") }
+    images.progress?.let { TerminalChip("Пращам картинка ${it.position} от ${it.total}…", tag = "image-chip") }
+  }
+}
+
+/** Малък чип горе върху терминала („Пауза · 12 KB“); в Compose, за да не расте с zoom-а. */
+@Composable
+private fun TerminalChip(text: String, tag: String) {
   Surface(
     shape = RoundedCornerShape(12.dp),
     color = MaterialTheme.colorScheme.tertiaryContainer,
     shadowElevation = 4.dp,
-    modifier = modifier.testTag("pause-chip"),
+    modifier = Modifier.testTag(tag),
   ) {
     Text(
-      "Пауза · ${OutputPause.formatSize(bytes)}",
+      text,
       style = MaterialTheme.typography.labelLarge,
       color = MaterialTheme.colorScheme.onTertiaryContainer,
       modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),

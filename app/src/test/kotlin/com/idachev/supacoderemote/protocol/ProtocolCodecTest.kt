@@ -202,6 +202,7 @@ class ProtocolCodecTest {
     """{"t":"watch","id":5,"on":true}""" to WatchReply(5, true),
     """{"t":"tab.new","id":4,"worktreeId":"w1","tabId":"t9","contentId":"c9"}""" to
       TabNewReply(id = 4, worktreeId = "w1", tabId = "t9", contentId = "c9"),
+    """{"t":"image.paste","id":11,"contentId":"c1"}""" to ImagePasteReply(id = 11, contentId = "c1"),
     """{"t":"tab.close","id":6,"tabId":"t9","worktreeId":"w1"}""" to TabCloseReply(id = 6, tabId = "t9", worktreeId = "w1"),
     """{"t":"worktree.new","id":7,"repositoryId":"r1","worktreeId":"/w/x","name":"x","tabId":"t1","contentId":"c1"}""" to
       WorktreeNewReply(7, "r1", "/w/x", "x", tabId = "t1", contentId = "c1"),
@@ -257,6 +258,7 @@ class ProtocolCodecTest {
       // Началният размер — двете полета заедно; без мярка се изпускат, а не пращат null.
       TabNewRequest(4, "w1") to """{"t":"tab.new","id":4,"worktreeId":"w1"}""",
       TabNewRequest(4, "w1", cols = 120, rows = 113) to """{"t":"tab.new","id":4,"worktreeId":"w1","cols":120,"rows":113}""",
+      ImagePasteRequest(11, "c1", "/9j/") to """{"t":"image.paste","id":11,"contentId":"c1","b64":"/9j/"}""",
       TabCloseRequest(6, "t9") to """{"t":"tab.close","id":6,"tabId":"t9"}""",
       WorktreeNewRequest(7, "r1", "feature-x") to """{"t":"worktree.new","id":7,"repositoryId":"r1","name":"feature-x"}""",
       WorktreeNewRequest(7, "r1", "feature-x", cols = 90, rows = 30) to

@@ -24,8 +24,8 @@ export function connectHost(t, target, { hostId = null, settings = target.settin
 
 function recordSent(relay) {
   const sent = [];
-  const send = relay.send.bind(relay);
-  relay.send = (message) => {
+  const send = relay.sendTracked.bind(relay);
+  relay.sendTracked = (message) => {
     sent.push(message);
     return send(message);
   };

@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -25,14 +28,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,17 +48,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.idachev.supacoderemote.images.AndroidImageReducer
 import com.idachev.supacoderemote.protocol.Caps
 import com.idachev.supacoderemote.protocol.Tab
 import com.idachev.supacoderemote.protocol.TerminalKeys
+import com.idachev.supacoderemote.sessions.findTab
 import com.idachev.supacoderemote.terminal.LiveKeys
 import com.idachev.supacoderemote.terminal.TerminalViewModel
-import com.idachev.supacoderemote.terminal.TextDiff
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.idachev.supacoderemote.ui.LocalAppContainer
 
@@ -70,14 +70,15 @@ internal fun InputBar(
   /** Прибира полето и клавиатурата; текстът в полето остава. */
   onCollapse: () -> Unit,
   /** Текстът в полето за ред; държи го екранът, за да оцелее прибирането. */
-  fieldState: MutableState<TextFieldValue>,
+  field: TextFieldState,
+  /** Отваря галерията. */
+  onPickImages: () -> Unit,
   ctrlSticky: Boolean,
   liveKeys: Boolean,
   suggesting: Boolean,
   suggestions: List<String>,
   modifier: Modifier = Modifier,
 ) {
-  var field by fieldState
   // Паметта за думата в процес живее с екрана; самото View — само докато режимът е включен.
   val liveKeysInput = remember { LiveKeys(vm::sendLive) }
   var liveView by remember { mutableStateOf<LiveKeysView?>(null) }
@@ -107,39 +108,31 @@ internal fun InputBar(
       SuggestionsRow(
         suggestions,
         onPick = { s ->
-          // Предложението е за поправяне преди изпращане — значи в полето за ред.
-          vm.setLiveKeys(false)
-          field = TextFieldValue(s, selection = TextRange(s.length))
+          if (vm.canEditLine()) {
+            // Предложението е за поправяне преди изпращане — значи в полето за ред.
+            vm.setLiveKeys(false)
+            field.setTextAndPlaceCursorAtEnd(s)
+          }
         },
         onClear = vm::clearSuggestions,
       )
     }
-    KeyRow(vm, ctrlSticky = ctrlSticky, liveKeys = liveKeys, suggesting = suggesting, onCollapse = onCollapse)
+    KeyRow(vm, ctrlSticky, liveKeys, suggesting, onPickImages = onPickImages, onCollapse = onCollapse)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
       if (liveKeys) {
         LiveKeysArea(
           keys = liveKeysInput,
+          vm = vm,
           ctrlSticky = ctrlSticky,
           onView = { liveView = it },
           modifier = Modifier.weight(1f),
         )
       } else {
-        OutlinedTextField(
-        value = field,
-        onValueChange = { next ->
-          // При лепкав Ctrl следващата буква отива като control код, а не в полето.
-          val ch = if (ctrlSticky) TextDiff.insertedChar(field.text, next.text) else null
-          if (ch == null || !vm.consumeCtrl(ch)) field = next
-        },
-        placeholder = { Text(if (ctrlSticky) "Ctrl + буква…" else "Текст за терминала") },
-        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-        maxLines = 4,
-        modifier = Modifier.weight(1f).focusRequester(fieldFocus).testTag("terminal-input"),
-        )
+        LineField(vm, field, fieldFocus, modifier = Modifier.weight(1f))
       }
       if (!liveKeys) {
         Button(
-          onClick = { if (vm.sendLine(field.text)) field = TextFieldValue("") },
+          onClick = { if (vm.sendLine(field.text.toString())) field.clearText() },
           contentPadding = PaddingValues(horizontal = 12.dp),
           modifier = Modifier.height(40.dp).testTag("terminal-send"),
         ) { Text("Прати") }
@@ -206,6 +199,7 @@ private fun KeyRow(
   ctrlSticky: Boolean,
   liveKeys: Boolean,
   suggesting: Boolean,
+  onPickImages: () -> Unit,
   onCollapse: () -> Unit,
 ) {
   val settings = LocalAppContainer.current.settingsStore
@@ -214,6 +208,7 @@ private fun KeyRow(
     KeyRowLine(tag = "key-row") {
       MainKeys(vm, ctrlSticky, liveKeys, onCollapse)
       KeyButton("⋯", highlighted = moreKeys, tag = "more-keys") { settings.setMoreKeys(!moreKeys) }
+      ImageButton(vm, onClick = onPickImages)
       // В реда с клавиши, а не под „Прати“: там собственикът го натискаше вместо „Прати“.
       SuggestButton(suggesting, onClick = vm::suggest)
       CloseTabButton(vm.contentId)
@@ -304,6 +299,20 @@ private fun SuggestButton(suggesting: Boolean, onClick: () -> Unit) {
   }
 }
 
+/** „Картинка“ от галерията; само ако Mac-ът разбира `image.paste` и в таба може да се пише. */
+@Composable
+private fun ImageButton(vm: TerminalViewModel, onClick: () -> Unit) {
+  val container = LocalAppContainer.current
+  val images by vm.images.collectAsStateWithLifecycle()
+  val caps by container.relay.hostCaps.collectAsStateWithLifecycle()
+  val repos by container.sessions.repos.collectAsStateWithLifecycle()
+  if (!AndroidImageReducer.supported || caps?.contains(Caps.IMAGE_PASTE) != true) return
+  if (repos.findTab(vm.contentId)?.readOnly == true) return
+  OutlinedIconButton(onClick = onClick, enabled = !images.sending, modifier = Modifier.size(36.dp).testTag("terminal-image")) {
+    Icon(TerminalIcons.Image, contentDescription = "Картинка")
+  }
+}
+
 /**
  * „Затвори таба“ (⌘W на Mac-а), най-вдясно, за да не се натисне случайно. Само ако Mac-ът разбира
  * `tab.close` и табът е в списъка (там е id-то му). Пита винаги: затварянето спира и програмата в
@@ -315,8 +324,7 @@ private fun CloseTabButton(contentId: String) {
   val caps by container.relay.hostCaps.collectAsStateWithLifecycle()
   val repos by container.sessions.repos.collectAsStateWithLifecycle()
   if (caps?.contains(Caps.TAB_CLOSE) != true) return
-  val tab = repos.orEmpty().asSequence().flatMap { it.worktrees }.flatMap { it.tabs }
-    .firstOrNull { it.contentId == contentId } ?: return
+  val tab = repos.findTab(contentId) ?: return
   var asking by remember { mutableStateOf(false) }
   FilledTonalIconButton(onClick = { asking = true }, modifier = Modifier.size(36.dp).testTag("terminal-close-tab")) {
     Icon(TerminalIcons.CloseTab, contentDescription = "Затвори таба")
@@ -353,6 +361,7 @@ private fun CloseTabDialog(tab: Tab, onDismiss: () -> Unit) {
 @Composable
 private fun LiveKeysArea(
   keys: LiveKeys,
+  vm: TerminalViewModel,
   ctrlSticky: Boolean,
   onView: (LiveKeysView?) -> Unit,
   modifier: Modifier = Modifier,
@@ -371,7 +380,7 @@ private fun LiveKeysArea(
     )
     AndroidView(
       factory = { context ->
-        LiveKeysView(context, keys).apply {
+        LiveKeysView(context, keys, onImages = if (AndroidImageReducer.supported) vm::addImages else null).apply {
           setOnClickListener { showKeyboard() }
           onView(this)
         }

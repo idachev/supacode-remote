@@ -113,6 +113,7 @@ test('другите отговори на Mac-а', () => {
       { t: 'worktree.new', id: 7, repositoryId: 'r', worktreeId: '/w/x', name: 'x', tabId: 't', contentId: 'c' }],
     ['{"t":"worktree.new","id":7,"repositoryId":"r","worktreeId":"/w/x","name":"x"}',
       { t: 'worktree.new', id: 7, repositoryId: 'r', worktreeId: '/w/x', name: 'x', tabId: null, contentId: null }],
+    ['{"t":"image.paste","id":11,"contentId":"c"}', { t: 'image.paste', id: 11, contentId: 'c' }],
     ['{"t":"worktree.delete","id":8,"worktreeId":"/w/x","repositoryId":"r"}', { t: 'worktree.delete', id: 8, worktreeId: '/w/x', repositoryId: 'r' }],
     ['{"t":"watch","id":5,"on":true}', { t: 'watch', id: 5, on: true }],
     ['{"t":"watch","id":6,"on":false}', { t: 'watch', id: 6, on: false }],

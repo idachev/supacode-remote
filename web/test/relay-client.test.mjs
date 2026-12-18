@@ -76,7 +76,7 @@ test('нов таб с размера на прозореца, предложе�
   // `list` със същото id приключва чакането.
   assert.equal((await c.message({ t: 'worktrees.refresh', ref: 'r9' })).kind, 'worktrees.refresh');
   assert.ok(lists() > before);
-  assert.equal(c.host.pending.size, 0);
+  assert.equal(c.host.requests.pending.size, 0);
 });
 
 test('нов worktree с размера на прозореца, после изтрит — изчезва от list с терминала си (ЗД11, ЗД13)', async (t) => {

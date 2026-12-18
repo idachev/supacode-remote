@@ -41,6 +41,14 @@ data class DetachRequest(val contentId: String) : ClientMessage
 @SerialName("input")
 data class InputRequest(val contentId: String, val b64: String) : ClientMessage
 
+/**
+ * Картинка за терминала [contentId] (`image.paste` в `caps`); [b64] е целият файл, до 2 MiB. Mac-ът я
+ * записва и пише пътя ѝ в терминала, без Enter. Отговорът е [ImagePasteReply] или `error` `image_*`.
+ */
+@Serializable
+@SerialName("image.paste")
+data class ImagePasteRequest(val id: Int, val contentId: String, val b64: String) : ClientMessage
+
 @Serializable
 @SerialName("suggest")
 data class SuggestRequest(val id: Int, val contentId: String) : ClientMessage
@@ -169,6 +177,9 @@ object Caps {
 
   /** Съобщението `tab.close`: табът се затваря от телефона. */
   const val TAB_CLOSE = "tab.close"
+
+  /** Съобщението `image.paste`: картинка в терминала. */
+  const val IMAGE_PASTE = "image.paste"
 }
 
 /** Отговорът на `watch` — потвърждение, че Mac-ът праща (или вече не праща) списъка сам. */
@@ -237,6 +248,10 @@ data class TabNewReply(val id: Int? = null, val worktreeId: String = "", val tab
 /** Mac-ът е затворил таба; закачените към него получават `detached`. */
 @Serializable
 data class TabCloseReply(val id: Int? = null, val tabId: String = "", val worktreeId: String = "") : ServerMessage
+
+/** Пътят на картинката е написан в терминала; дали програмата го е взела за картинка, не се знае. */
+@Serializable
+data class ImagePasteReply(val id: Int? = null, val contentId: String) : ServerMessage
 
 /**
  * Worktree-то е създадено. [tabId] и [contentId] са първият му таб, към който телефонът сам прави

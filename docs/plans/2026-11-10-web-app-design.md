@@ -98,6 +98,8 @@ Multi-host шевове (без UI сега): `clientUrl(base, hostId)` доба
 - `{"t":"input","b64":"…","contentId":"…"}` — байтове към отворения терминал. Вход с друг
   `contentId` (закъснял Enter след смяна на таба) Node изхвърля.
 - `{"t":"suggest","ref":"…"}` — „Предложи“ за отворения терминал.
+- `{"t":"image.paste","contentId":"…","b64":"…","ref":"…"}` — картинка; отговорът е `image.paste` или
+  `error` с `kind:"image.paste"` и същия `ref` (`code:"image_lost"` — изходът е неизвестен).
 - `{"t":"tab.new","worktreeId":"…","cols":N,"rows":M,"ref":"…"}` — нов таб с началния размер
   (ОП27). `ref` е на страницата: Node го връща в отговора или в `error`, защото `id` към host-а
   дава самият Node.

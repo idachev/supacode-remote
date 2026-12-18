@@ -3,6 +3,7 @@ package com.idachev.supacoderemote.sessions
 import com.idachev.supacoderemote.protocol.ListReply
 import com.idachev.supacoderemote.protocol.ListRequest
 import com.idachev.supacoderemote.protocol.Repository
+import com.idachev.supacoderemote.protocol.Tab
 import com.idachev.supacoderemote.relay.RelayClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,3 +68,7 @@ class SessionsRepository(private val relay: RelayClient, scope: CoroutineScope) 
     return relay.send(ListRequest(relay.nextId())).also { if (!it) _refreshing.value = false }
   }
 }
+
+/** Табът с терминала [contentId] в последния списък; `null` — няма го или списък още няма. */
+fun List<Repository>?.findTab(contentId: String): Tab? =
+  orEmpty().asSequence().flatMap { it.worktrees }.flatMap { it.tabs }.firstOrNull { it.contentId == contentId }

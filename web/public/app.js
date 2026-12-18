@@ -4,6 +4,7 @@
 import { renderBanner, renderTerminalBar, renderTerminalStatus, renderTopbar } from './chrome-view.js';
 import { $, readJson, toast, writeStorage } from './dom.js';
 import { followHostPick, hideHosts, initHostsView, showHosts } from './hosts-view.js';
+import { dropImages, fieldImages, initImagesView, renderImageButton, settleImage } from './images-view.js';
 import { LocalLink } from './link.js';
 import {
   currentTerminal, disposeTerminals, forTerminal, initLiveTerminals, markReattach, releaseTerminal, showBlank, showTerminal,
@@ -32,6 +33,7 @@ function render() {
   renderTopbar();
   renderSessions();
   renderTerminalStatus();
+  renderImageButton();
   renderRefresh();
 }
 
@@ -96,6 +98,7 @@ function onList(m) {
   renderRefresh();
   renderTopbar();
   renderTerminalBar();
+  renderImageButton();
 }
 
 function onAttached(entry, m, visible) {
@@ -105,6 +108,7 @@ function onAttached(entry, m, visible) {
   if (!visible) return;
   syncPhase();
   renderTerminalStatus();
+  renderImageButton();
   entry.view.focus();
 }
 
@@ -128,6 +132,7 @@ function onDetached(entry, m, visible) {
   if (!visible) return;
   syncPhase();
   renderTerminalStatus();
+  renderImageButton();
 }
 
 /** Node пусна терминала (LRU, затворен таб, друга страница): xterm.js му се маха. */
@@ -164,6 +169,10 @@ function onSuggest(m) {
 function onError(m) {
   if (m.kind === 'line') {
     restoreLine(m);
+    return;
+  }
+  if (m.kind === 'image.paste') {
+    settleImage(m);
     return;
   }
   if (m.code === RESIZE_FAILED && m.contentId === ui.openContentId) {
@@ -225,6 +234,7 @@ const MESSAGES = {
   'tab.new': onTabNew,
   ...WORKTREE_REPLIES,
   suggest: onSuggest,
+  'image.paste': settleImage,
   error: onError,
   'setup.result': setupResult,
   replaced: onReplaced,
@@ -272,6 +282,7 @@ function dropRequests() {
   closeSuggestions();
   if (ui.newTabRef) finishNewTab();
   dropWorktreeRequests();
+  dropImages();
 }
 
 function moveTab(step) {
@@ -420,7 +431,8 @@ initWorktreeRequests({ link, openTab, closeOpenTab, toastWithApp, newTabGrid, fo
 initNotifyView({ onOpen: openTab });
 initHostsView((id) => link.send({ t: 'host.select', id }));
 initSetupView({ onSave: (connectionKey) => link.send({ t: 'setup', connectionKey }), onClosed: () => terminalFocus.focus() });
-initSuggestions({ link, terminal: terminalFocus });
+initSuggestions({ link, terminal: terminalFocus, images: fieldImages });
+initImagesView({ link });
 wireControls();
 toggleSidebar(readJson(SIDEBAR_KEY, false) === true);
 render();

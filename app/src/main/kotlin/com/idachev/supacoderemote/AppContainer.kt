@@ -3,6 +3,8 @@ package com.idachev.supacoderemote
 import android.content.Context
 import android.util.Log
 import com.idachev.supacoderemote.alerts.AgentAlerts
+import com.idachev.supacoderemote.images.AndroidImageReducer
+import com.idachev.supacoderemote.images.ImageReducer
 import com.idachev.supacoderemote.protocol.ErrorReply
 import com.idachev.supacoderemote.relay.RelayClient
 import com.idachev.supacoderemote.sessions.ListWatch
@@ -70,6 +72,9 @@ class AppContainer(context: Context) {
     resets = combine(relay.boundHostId, settingsStore.settings) { host, settings -> host to settings },
     log = { Log.w("TerminalPool", it) },
   )
+
+  /** Смалява картинките преди пращане (`image.paste`). */
+  val imageReducer: ImageReducer = AndroidImageReducer(context.contentResolver)
 
   /** Последният размер, премерен от терминала; с него тръгва нов таб (АН1). */
   val terminalGrid: TerminalGridMemory = TerminalGridMemory()

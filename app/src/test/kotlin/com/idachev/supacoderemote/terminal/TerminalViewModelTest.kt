@@ -2,11 +2,19 @@ package com.idachev.supacoderemote.terminal
 
 import androidx.lifecycle.ViewModelStore
 import com.idachev.supacoderemote.Notices
+import com.idachev.supacoderemote.images.ImageComposer
+import com.idachev.supacoderemote.images.ImageDraft
+import com.idachev.supacoderemote.images.ImageOutcome
+import com.idachev.supacoderemote.images.ImageSource
+import com.idachev.supacoderemote.images.ReducedImage
 import com.idachev.supacoderemote.protocol.AttachRequest
 import com.idachev.supacoderemote.protocol.Attached
 import com.idachev.supacoderemote.protocol.DetachRequest
+import com.idachev.supacoderemote.protocol.Caps
 import com.idachev.supacoderemote.protocol.Detached
 import com.idachev.supacoderemote.protocol.ErrorReply
+import com.idachev.supacoderemote.protocol.ImagePasteReply
+import com.idachev.supacoderemote.protocol.ImagePasteRequest
 import com.idachev.supacoderemote.protocol.InputRequest
 import com.idachev.supacoderemote.protocol.Output
 import com.idachev.supacoderemote.protocol.ResizeRequest
@@ -45,6 +53,8 @@ class TerminalViewModelTest {
   private val link = FakeHostLink(session = null)
   private val store = ViewModelStore()
   private var overscrollToProgram = true
+  private var readOnly = false
+  private val notices = Notices()
 
   /** Терминалът живее в пула; scope-ът му е на същия тестов dispatcher, както main. */
   private val pool = newPool()
@@ -55,9 +65,11 @@ class TerminalViewModelTest {
 
   private fun newViewModel(contentId: String = "c1", pool: TerminalPool = this.pool) = TerminalViewModel(
     link,
-    Notices(),
+    notices,
     contentId,
     pool,
+    imageReducer = { ReducedImage(byteArrayOf(1, 2, 3)) },
+    tabReadOnly = { readOnly },
     suggestTimeoutMs = 5_000,
     overscrollToProgram = { overscrollToProgram },
     nowMs = { dispatcher.scheduler.currentTime },
@@ -595,5 +607,185 @@ class TerminalViewModelTest {
     )
     assertNull(small.state.value.selection)
     assertNull(small.state.value.pausedBytes)
+  }
+
+  // ---- картинки ----
+
+  private object Photo : ImageSource
+
+  /** Какво е тръгнало към Mac-а по ред: „картинка“ или текстът на входа. */
+  private fun arrived(): List<String> = link.sent.mapNotNull {
+    when (it) {
+      is ImagePasteRequest -> "картинка"
+      is InputRequest -> TerminalBytes.decode(it.b64).decodeToString()
+      else -> null
+    }
+  }
+
+  private fun TestScope.accept() = emit(ImagePasteReply(link.sent.filterIsInstance<ImagePasteRequest>().last().id, "c1"))
+
+  private fun TestScope.collectNotices(): List<String> {
+    val shown = mutableListOf<String>()
+    backgroundScope.launch { notices.messages.collect { shown += it } }
+    runCurrent()
+    return shown
+  }
+
+  @Test
+  fun `картинките в полето чакат „Прати“, после по ред те, текстът и Enter, и чак тогава полето се чисти`() = runTest(dispatcher) {
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    attached()
+    vm.addImages(listOf(Photo, Photo))
+    runCurrent()
+    assertEquals(emptyList<String>(), arrived())
+    assertFalse("текстът още стои", vm.sendLine("виж ги"))
+    runCurrent()
+    // Relay → LAN, докато първата чака: отговорът ѝ идва по стария път, а втората чака новия attached.
+    setSession(2)
+    accept()
+    assertEquals(listOf("картинка"), arrived())
+    emit(Attached(link.sent.filterIsInstance<AttachRequest>().last().id, "c1", 120, 40))
+    assertEquals(listOf("картинка", "картинка"), arrived())
+    assertFalse(vm.state.value.lineSent)
+    accept()
+    assertTrue(vm.state.value.lineSent)
+    assertEquals(listOf("картинка", "картинка", "виж ги"), arrived())
+    advanceTimeBy(TerminalViewModel.ENTER_DELAY_MS + 1)
+    assertEquals(listOf("картинка", "картинка", "виж ги", "\r"), arrived())
+  }
+
+  @Test
+  fun `само картинка, без текст - Enter идва след същата пауза`() = runTest(dispatcher) {
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    attached()
+    vm.addImages(listOf(Photo))
+    vm.sendLine("")
+    runCurrent()
+    accept()
+    assertEquals(listOf("картинка"), arrived())
+    advanceTimeBy(TerminalViewModel.ENTER_DELAY_MS + 1)
+    assertEquals(listOf("картинка", "\r"), arrived())
+  }
+
+  @Test
+  fun `провалена картинка спира текста и Enter, а те остават в полето`() = runTest(dispatcher) {
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    attached()
+    vm.addImages(listOf(Photo))
+    vm.sendLine("виж я")
+    runCurrent()
+    assertFalse("„Предложи“ не сменя текста по средата", vm.canEditLine())
+    link.connection.complete()
+    setSession(null)
+    advanceUntilIdle()
+    assertEquals(listOf("картинка"), arrived())
+    assertFalse(vm.state.value.lineSent)
+    assertEquals(ImageDraft.Status.UNKNOWN, vm.images.value.drafts.single().status)
+  }
+
+  @Test
+  fun `при „Живи клавиши“ картинката тръгва веднага, но след Enter-а на пратения ред`() = runTest(dispatcher) {
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    val shown = collectNotices()
+    attached()
+    assertTrue(vm.sendLine("ls"))
+    vm.setLiveKeys(true)
+    vm.addImages(listOf(Photo))
+    runCurrent()
+    assertEquals(listOf("ls"), arrived())
+    advanceTimeBy(TerminalViewModel.ENTER_DELAY_MS + 1)
+    assertEquals(listOf("ls", "\r", "картинка"), arrived())
+    // Ред по същото време би изпреварил картинката.
+    assertFalse(vm.sendLine("опиши я"))
+    runCurrent()
+    assertEquals(listOf(ImageComposer.PENDING), shown)
+    accept()
+    assertTrue(vm.sendLine("опиши я"))
+  }
+
+  @Test
+  fun `картинка, избрана докато връзката я няма, тръгва веднъж след новия attached`() = runTest(dispatcher) {
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    attached()
+    vm.setLiveKeys(true)
+    // Галерията е друг екран: приложението е във фон и връзката е затворена.
+    link.hostCaps.value = null
+    setSession(null)
+    vm.addImages(listOf(Photo))
+    runCurrent()
+    setSession(2)
+    assertEquals(emptyList<String>(), arrived())
+    emit(Attached(link.sent.filterIsInstance<AttachRequest>().last().id, "c1", 120, 40))
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    runCurrent()
+    assertEquals(listOf("картинка"), arrived())
+  }
+
+  @Test
+  fun `стар Mac или таб само за четене не взимат картинка, а излизане казва колко са останали`() = runTest(dispatcher) {
+    val shown = collectNotices()
+    link.hostCaps.value = setOf(Caps.ATTACH_KEEP)
+    attached()
+    vm.addImages(listOf(Photo))
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    readOnly = true
+    vm.addImages(listOf(Photo))
+    runCurrent()
+    assertEquals(listOf(ImagePaster.UNSUPPORTED, "Табът е само за четене — картинката не е изпратена"), shown)
+    assertEquals(0, vm.images.value.drafts.size)
+
+    readOnly = false
+    vm.addImages(listOf(Photo, Photo))
+    runCurrent()
+    store.clear()
+    runCurrent()
+    assertEquals("Излезе от терминала: неизпратени картинки — 2", shown.last())
+  }
+
+  @Test
+  fun `излизане, докато картинка пътува, казва, че изходът е неизвестен, и брои останалите`() = runTest(dispatcher) {
+    val shown = collectNotices()
+    link.hostCaps.value = setOf(Caps.IMAGE_PASTE)
+    attached()
+    vm.setLiveKeys(true)
+    vm.addImages(listOf(Photo, Photo))
+    runCurrent()
+    assertEquals(listOf("картинка"), arrived())
+    store.clear()
+    runCurrent()
+    assertEquals(listOf(ImageOutcome.Unknown.MESSAGE, "Излезе от терминала: неизпратени картинки — 1"), shown)
+  }
+
+  @Test
+  fun `картинка, която още чака връзката при излизане, се брои за неизпратена`() = runTest(dispatcher) {
+    val shown = collectNotices()
+    vm.setLiveKeys(true)
+    vm.addImages(listOf(Photo))
+    runCurrent()
+    store.clear()
+    runCurrent()
+    assertEquals(listOf("Излезе от терминала: неизпратени картинки — 1"), shown)
+  }
+
+  @Test
+  fun `Enter не тръгва в друга сесия от тази на текста си`() = runTest(dispatcher) {
+    val shown = collectNotices()
+    attached()
+    assertTrue(vm.sendLine("rm стар"))
+    setSession(2)
+    emit(Attached(link.sent.filterIsInstance<AttachRequest>().last().id, "c1", 120, 40))
+    advanceTimeBy(TerminalViewModel.ENTER_DELAY_MS + 1)
+    assertEquals(listOf("rm стар"), inputs())
+    assertEquals(listOf("Връзката се смени — Enter не е изпратен"), shown)
+
+    // Сесията се сменя, докато самият текст тръгва.
+    link.onSend = { link.hostSession.value = 3 }
+    link.sent.clear()
+    vm.sendLine("rm пак")
+    link.onSend = {}
+    runCurrent()
+    emit(Attached(link.sent.filterIsInstance<AttachRequest>().last().id, "c1", 120, 40))
+    advanceTimeBy(TerminalViewModel.ENTER_DELAY_MS + 1)
+    assertEquals(listOf("rm пак"), inputs())
   }
 }

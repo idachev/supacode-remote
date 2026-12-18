@@ -117,14 +117,21 @@ export class RelayClient extends EventEmitter {
 
   /** По LAN, ако е горе, иначе по relay-а. `false`, ако съобщението не е тръгнало. */
   send(message) {
+    return this.sendTracked(message) != null;
+  }
+
+  /**
+   * Както `send`, но връща връзката, по която е тръгнало съобщението, или `null`. Събитието
+   * `connection-lost` със същата стойност значи, че отговор по нея вече не може да дойде. `hostSession`
+   * не стига: при паднал LAN relay-ят поема веднага, а при relay → LAN старият сокет още носи отговора.
+   */
+  sendTracked(message) {
     const text = encode(message);
     if (message.t === 'watch') return this.#sendWatch(message, text);
-    if (message.t !== 'attach' && message.t !== 'detach') return this.#sendText(text);
     const via = this.#sendVia(text);
-    if (!via) return false;
-    if (message.t === 'attach') this.gate.attachSent(via, message.id, message.contentId, message.keep === true);
-    else this.#sendDetaches(this.gate.detachSent(via, message.contentId));
-    return true;
+    if (via && message.t === 'attach') this.gate.attachSent(via, message.id, message.contentId, message.keep === true);
+    if (via && message.t === 'detach') this.#sendDetaches(this.gate.detachSent(via, message.contentId));
+    return via;
   }
 
   /** `detach` от таб, чийто последен `attach` е `lastAttachId`; не тръгва, ако е остарял. */
@@ -166,17 +173,19 @@ export class RelayClient extends EventEmitter {
     return socketSend(this.socket, text) ? this.socket : null;
   }
 
-  #sendText(text) {
-    return this.#sendVia(text) != null;
-  }
-
   /** `watch` помни сокета си: при смяна на пътя там тръгва `on:false` (ДЗ8a). */
   #sendWatch(message, text) {
     const via = this.#sendVia(text);
-    if (!via) return false;
+    if (!via) return null;
     if (message.on) this.watchVia = via;
     else if (this.watchVia === via) this.watchVia = null;
-    return true;
+    return via;
+  }
+
+  /** Mac-ът вече не отговаря по `socket`: той падна или host-ът изчезна от relay-а. */
+  #hostGoneFrom(socket) {
+    this.socketCaps.delete(socket);
+    this.emit('connection-lost', socket);
   }
 
   /**
@@ -254,14 +263,17 @@ export class RelayClient extends EventEmitter {
   #dropConnections() {
     const old = this.socket;
     this.socket = null;
-    this.socketCaps.clear();
     this.watchVia = null;
     if (old) {
+      this.#hostGoneFrom(old);
       this.gate.closed(old);
       old.terminate();
     }
     const lan = this.lanPath.reset();
-    if (lan) this.gate.closed(lan);
+    if (lan) {
+      this.#hostGoneFrom(lan);
+      this.gate.closed(lan);
+    }
   }
 
   #startLoop() {
@@ -392,7 +404,7 @@ export class RelayClient extends EventEmitter {
     const { ws } = conn;
     if (this.socket === ws) this.socket = null;
     this.gate.closed(ws);
-    this.socketCaps.delete(ws);
+    this.#hostGoneFrom(ws);
     // LAN връзката остава (както в Android): тя не зависи от relay сокета.
     if (conn.attempt === this.attempt) {
       this.#set({ hostOnline: false });
@@ -406,7 +418,7 @@ export class RelayClient extends EventEmitter {
     // Само ръбът false → true значи нов host; повторен `true` носи само списъка на Mac-овете.
     if (message.hostOnline && !this.state.hostOnline) socketSend(ws, HELLO);
     // Офлайн Mac е забравил връзката; върне ли се, може да е друга версия — caps чакат новия hello.
-    if (!message.hostOnline) this.socketCaps.delete(ws);
+    if (!message.hostOnline) this.#hostGoneFrom(ws);
     this.#set({ hostOnline: message.hostOnline, hosts: message.hosts, boundHost: message.host });
     this.#updateRoute();
   }
@@ -426,7 +438,7 @@ export class RelayClient extends EventEmitter {
       text: (session, text) => this.#lanText(session, text),
       closed: (session) => {
         this.gate.closed(session);
-        this.socketCaps.delete(session);
+        this.#hostGoneFrom(session);
         this.#updateRoute();
       },
       askHello: () => {

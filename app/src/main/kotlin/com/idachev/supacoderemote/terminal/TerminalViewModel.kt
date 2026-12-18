@@ -3,6 +3,13 @@ package com.idachev.supacoderemote.terminal
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.idachev.supacoderemote.Notices
+import com.idachev.supacoderemote.images.ImageComposer
+import com.idachev.supacoderemote.images.ImageOutcome
+import com.idachev.supacoderemote.images.ImageReducer
+import com.idachev.supacoderemote.images.ImageSource
+import com.idachev.supacoderemote.images.ImagesState
+import com.idachev.supacoderemote.images.ReducedImage
+import com.idachev.supacoderemote.protocol.Caps
 import com.idachev.supacoderemote.protocol.ErrorReply
 import com.idachev.supacoderemote.protocol.InputRequest
 import com.idachev.supacoderemote.protocol.ServerMessage
@@ -21,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,6 +48,8 @@ data class TerminalUiState(
   val bars: TerminalBars = TerminalBars(),
   /** „Най-долу“ още скролира програмата; второ докосване го спира. */
   val jumping: Boolean = false,
+  /** Редът с картинки от полето тръгна: екранът чисти текста и вика [TerminalViewModel.onLineCleared]. */
+  val lineSent: Boolean = false,
 )
 
 /**
@@ -56,10 +66,13 @@ class TerminalViewModel(
   private val notices: Notices,
   val contentId: String,
   private val pool: TerminalPool,
+  imageReducer: ImageReducer,
+  /** Табът е само за четене (от последния списък); чете се при всяка картинка. */
+  private val tabReadOnly: () -> Boolean = { false },
   private val suggestTimeoutMs: Long = SUGGEST_TIMEOUT_MS,
   /** „Скрол стига до агента“ от „Настройка“; чете се при всеки скрол. */
   private val overscrollToProgram: () -> Boolean = { true },
-  /** Паузата между текста от полето и неговия Enter (виж [sendLine]). */
+  /** Паузата между текста от полето и неговия Enter (виж [sendText]). */
   private val enterDelayMs: Long = ENTER_DELAY_MS,
   /** Часовникът, с който „Най-долу“ мери колко бързо отговаря програмата. */
   private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -91,7 +104,16 @@ class TerminalViewModel(
   private var suggestId: Int? = null
   private var suggestTimeout: Job? = null
   private var pendingEnter: Job? = null
+
+  /** Сесията, в която е тръгнал текстът на [pendingEnter]. */
+  private var enterSession: Int? = null
   private var jumpJob: Job? = null
+
+  private val paster = ImagePaster(link, contentId, _state.map { it.phase })
+  private val composer = ImageComposer(viewModelScope, imageReducer, paste = ::pasteImage, notify = notices::show)
+
+  /** Картинките в полето и докъде е стигнало пращането им. */
+  val images: StateFlow<ImagesState> = composer.state
 
   /** Байтовете от страницата за скрола на „Най-долу“; има го само докато той тече. */
   private var jumpReplies: Channel<String>? = null
@@ -150,6 +172,7 @@ class TerminalViewModel(
 
   /** Само каквото е на екрана; потокът на терминала е в [TerminalSession]. */
   private fun onMessage(message: ServerMessage) {
+    paster.onMessage(message)
     when (message) {
       is Suggestions -> if (message.id != null && message.id == suggestId) {
         finishSuggest()
@@ -165,29 +188,91 @@ class TerminalViewModel(
   }
 
   /**
+   * „Прати“. `true` — редът тръгна и полето се чисти. С картинки в полето първо вървят те, затова
+   * текстът остава и се чисти чак с [TerminalUiState.lineSent]; при провал не тръгва.
+   */
+  fun sendLine(text: String): Boolean {
+    if (images.value.sending) {
+      notices.show(ImageComposer.PENDING)
+      return false
+    }
+    if (images.value.drafts.isEmpty()) return sendText(text)
+    composer.sendDrafts {
+      // Пътят може да се е сменил след последната картинка.
+      paster.awaitReady()
+      if (sendText(text, afterImage = true)) _state.update { it.copy(lineSent = true) }
+    }
+    return false
+  }
+
+  /** Може ли текстът в полето да се смени; докато полето се праща — не, със съобщение защо. */
+  fun canEditLine(): Boolean {
+    if (!images.value.sendingField) return true
+    notices.show(ImageComposer.PENDING)
+    return false
+  }
+
+  /** Екранът изчисти полето след [TerminalUiState.lineSent]. */
+  fun onLineCleared() = _state.update { it.copy(lineSent = false) }
+
+  /**
+   * Картинки от галерията, clipboard-а или клавиатурата: при „Живи клавиши“ тръгват веднага, иначе
+   * чакат „Прати“ в полето.
+   */
+  fun addImages(sources: List<ImageSource>) {
+    val caps = link.hostCaps.value
+    when {
+      // Без `caps` (връзката се връща след галерията) картинката ги чака.
+      caps != null && Caps.IMAGE_PASTE !in caps -> notices.show(ImagePaster.UNSUPPORTED)
+      tabReadOnly() -> notices.show(READ_ONLY)
+      _state.value.liveKeys -> composer.sendNow(sources)
+      else -> composer.addDrafts(sources)
+    }
+  }
+
+  fun removeImage(id: Int) = composer.removeDraft(id)
+
+  private suspend fun pasteImage(image: ReducedImage): ImageOutcome {
+    // Изчаква се, а не се съкращава: Enter веднага след текста става нов ред в полето на агента.
+    pendingEnter?.join()
+    paster.awaitReady()?.let { return it }
+    cancelJump()
+    session.endPause(OutputPause.EndReason.Input)
+    return paster.paste(image)
+  }
+
+  /**
    * Текстът от полето и после Enter — в два отделни `input`, с [enterDelayMs] между тях.
    * Claude Code приема бързо дошло парче с няколко знака като поставен текст и `\r` в него
    * става нов ред в полето му, а не „изпрати“; shell-ът няма тази разлика. Затова Enter-ът
-   * идва сам и малко по-късно.
+   * идва сам и малко по-късно. Пътят на картинка ([afterImage]) също е поставен текст.
    */
-  fun sendLine(text: String): Boolean {
+  private fun sendText(text: String, afterImage: Boolean = false): Boolean {
     cancelJump()
-    if (text.isEmpty()) return sendRaw(TerminalKeys.ENTER)
-    if (!sendRaw(text)) return false
+    if (text.isEmpty() && !afterImage) return sendRaw(TerminalKeys.ENTER)
+    // Преди текста: пътят се сменя от друга нишка и след него сесията може вече да е нова.
+    val session = link.hostSession.value
+    if (text.isNotEmpty() && !sendRaw(text)) return false
+    enterSession = session
     pendingEnter = viewModelScope.launch {
       delay(enterDelayMs)
       pendingEnter = null
-      sendRaw(TerminalKeys.ENTER)
+      sendEnterOfLine()
     }
     return true
   }
 
-  /** Чакащ Enter от [sendLine] тръгва веднага, за да не го изпревари следващият вход. */
+  /** Само в сесията на текста: след нова той може да е изгубен и Enter би изпълнил друг ред. */
+  private fun sendEnterOfLine() {
+    if (link.hostSession.value == enterSession) sendRaw(TerminalKeys.ENTER) else notices.show(ENTER_NOT_SENT)
+  }
+
+  /** Чакащ Enter от [sendText] тръгва веднага, за да не го изпревари следващият вход. */
   private fun flushPendingEnter() {
     val job = pendingEnter ?: return
     pendingEnter = null
     job.cancel()
-    sendRaw(TerminalKeys.ENTER)
+    sendEnterOfLine()
   }
 
   /** Бутон от реда с клавиши. */
@@ -466,13 +551,23 @@ class TerminalViewModel(
   override fun onCleared() {
     // Излизане веднага след „Прати“: Enter-ът не бива да остане неизпратен в полето на агента.
     flushPendingEnter()
+    warnAboutImages()
     if (session.observer === mirror) session.observer = null
     pool.leave(contentId, this)
+  }
+
+  /** Картинките си отиват с екрана; пътуващата може и да е стигнала. */
+  private fun warnAboutImages() {
+    if (paster.unanswered) notices.show(ImageOutcome.Unknown.MESSAGE)
+    val unsent = composer.remaining - if (paster.unanswered) 1 else 0
+    if (unsent > 0) notices.show("Излезе от терминала: неизпратени картинки — $unsent")
   }
 
   companion object {
     private const val NO_HOST = "Няма връзка с Mac-а"
     private const val NOT_SENT = "Няма връзка — не е изпратено"
+    private const val ENTER_NOT_SENT = "Връзката се смени — Enter не е изпратен"
+    private const val READ_ONLY = "Табът е само за четене — картинката не е изпратена"
 
     /** Моделът на Mac-а има до 90 s; малко отгоре за relay-а. */
     const val SUGGEST_TIMEOUT_MS = 100_000L

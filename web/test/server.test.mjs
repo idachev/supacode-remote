@@ -55,6 +55,28 @@ test('страницата и WebSocket-ът се дават само за local
   }
 });
 
+function postImage(body, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port, path: '/image/jpeg', method: 'POST',
+      headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, ...headers },
+    }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('картинка за преобразуване се приема само от страницата, а нечетима е отказ', async () => {
+  for (const bad of [{ Origin: 'https://evil.example.com' }, { Host: `evil.example.com:${port}` }]) {
+    assert.equal(await postImage('x', bad), 403, JSON.stringify(bad));
+  }
+  assert.equal(await postImage('не съм картинка'), 415);
+  assert.equal(await status('/image/jpeg', 'localhost'), 404);
+});
+
 test('лош ключ за връзка — грешка и нищо не се записва, а верният е във файл 0600 и не стига до страницата', async (t) => {
   const p = await openPage(t);
   assert.equal(p.last('state').configured, false);

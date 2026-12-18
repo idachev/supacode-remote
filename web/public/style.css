@@ -120,6 +120,15 @@ button.danger { color: var(--error); }
 .suggestions .item:hover, .suggestions .item.selected { background: var(--panel-2); }
 .line-form { padding: 6px 8px; background: var(--panel); border-top: 1px solid var(--line); }
 .line-form input { width: 100%; font-family: Menlo, monospace; }
+.line-images { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.line-images[hidden] { display: none; }
+.line-image { position: relative; width: 64px; height: 64px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel-2); }
+.line-image img { width: 100%; height: 100%; object-fit: cover; border-radius: 5px; }
+.line-image.sending img, .line-image.preparing { opacity: .5; }
+.line-image.failed, .line-image.unknown { border-color: var(--error); }
+.line-image button { position: absolute; top: -6px; right: -6px; padding: 0 5px; line-height: 16px; border-radius: 9px; }
+.line-form .error { margin: 0 0 6px; }
 .xterm .xterm-viewport { scrollbar-width: thin; }
 
 .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center;

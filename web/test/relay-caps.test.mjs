@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { connectHost } from './helpers/host.mjs';
 import { pause, startMock, waitFor } from './helpers/mock.mjs';
 
-const MOCK_CAPS = ['attach.keep', 'watch', 'layout', 'tab.close', 'pane.split', 'pane.close', 'resize.hold'];
+const MOCK_CAPS = ['attach.keep', 'watch', 'layout', 'tab.close', 'pane.split', 'pane.close', 'resize.hold', 'image.paste'];
 
 const mock = await startMock({ lan: false });
 after(() => mock.stop());

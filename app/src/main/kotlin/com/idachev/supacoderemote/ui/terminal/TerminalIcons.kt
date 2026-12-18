@@ -44,6 +44,13 @@ object TerminalIcons {
       "M19,15l-1.25,2.75L15,19l2.75,1.25L19,23l1.25,-2.75L23,19l-2.75,-1.25L19,15z",
   )
 
+  /** „image“: „Картинка“ — от галерията към терминала. */
+  val Image: ImageVector = pathIcon(
+    "Image",
+    "M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2z" +
+      "M8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z",
+  )
+
   /** „close“: „Затвори таба“ — като ⌘W на Mac-а. */
   val CloseTab: ImageVector = pathIcon(
     "CloseTab",

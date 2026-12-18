@@ -13,6 +13,8 @@
 //   отговор е неин.
 
 import { EventEmitter } from 'node:events';
+import { IMAGE_NOT_SENT } from '../public/image-texts.js';
+import { HostRequests } from './host-requests.mjs';
 import { silentLogger } from './log.mjs';
 import { ATTACH_LIMIT, ATTACH_SCROLLBACK, CAPS, isTerminalStream } from './protocol.mjs';
 
@@ -21,21 +23,8 @@ export const KEPT_LIMIT = 8;
 /** В толкова поредни `list` трябва да липсва скрит таб, за да се пусне (ДЗ12, ревю F4). */
 const LIST_MISSES_TO_RELEASE = 2;
 
-export const TAB_NEW_TIMEOUT_MS = 12_000;
-/**
- * ЗД11 (К3): Mac-ът отговаря на `worktree.new` до 310 s (300 s създаване + 10 s за първия таб);
- * клиентът чака малко повече, за да дойде първо неговият отговор.
- */
-export const WORKTREE_NEW_TIMEOUT_MS = 320_000;
-/** ЗД13 (К8): Mac-ът изтрива до 300 s и опреснява до 60 s; клиентът чака малко повече. */
-export const WORKTREE_DELETE_TIMEOUT_MS = 310_000;
-export const WORKTREES_REFRESH_TIMEOUT_MS = 70_000;
-/** Кодът на грешката, когато отговорът на `worktree.*` не може да дойде (таймаут, паднала връзка). */
-export const WORKTREE_LOST = 'worktree_lost';
-/** Заявките, чийто отговор идва само по връзката, по която са тръгнали (К2, К7), и чакат дълго. */
-const SESSION_BOUND = ['worktree.new', 'worktree.delete', 'worktrees.refresh'];
 /** Отговори на заявки със `id`, които се връщат към страницата с нейния `ref`. */
-const REPLIES = ['suggest', 'tab.new', 'worktree.new', 'worktree.delete', 'error'];
+const REPLIES = ['suggest', 'tab.new', 'worktree.new', 'worktree.delete', 'image.paste', 'error'];
 /** Текстът от полето и неговият Enter тръгват на толкова един от друг (ОП33). */
 export const LINE_ENTER_DELAY_MS = 150;
 
@@ -63,27 +52,24 @@ export class HostController extends EventEmitter {
   watchRefused = null;
   lastList = null;
   pollTimer = null;
-  /** id на заявка → {kind, ref, timer} */
-  pending = new Map();
+  /** Свършва, когато Enter-ът на последния ред е тръгнал или е отпаднал; `null` — няма чакащ. */
+  pendingEnter = null;
 
+  /** `requestTimeouts` са сроковете на заявките (виж `HostRequests`). */
   constructor(relay, {
-    listIntervalMs = 3_000, tabNewTimeoutMs = TAB_NEW_TIMEOUT_MS, worktreeNewTimeoutMs = WORKTREE_NEW_TIMEOUT_MS,
-    worktreeDeleteTimeoutMs = WORKTREE_DELETE_TIMEOUT_MS, worktreesRefreshTimeoutMs = WORKTREES_REFRESH_TIMEOUT_MS,
-    lineEnterDelayMs = LINE_ENTER_DELAY_MS, keptLimit = KEPT_LIMIT, log = silentLogger,
+    listIntervalMs = 3_000, lineEnterDelayMs = LINE_ENTER_DELAY_MS, keptLimit = KEPT_LIMIT, log = silentLogger, ...requestTimeouts
   } = {}) {
     super();
-    this.timeouts = {
-      'worktree.new': worktreeNewTimeoutMs, 'worktree.delete': worktreeDeleteTimeoutMs, 'worktrees.refresh': worktreesRefreshTimeoutMs,
-    };
-    this.lineEnterDelayMs = lineEnterDelayMs;
     this.relay = relay;
     this.log = log;
     this.listIntervalMs = listIntervalMs;
-    this.tabNewTimeoutMs = tabNewTimeoutMs;
+    this.lineEnterDelayMs = lineEnterDelayMs;
     this.keptLimit = keptLimit;
     this.hostSession = relay.state.hostSession;
+    this.requests = new HostRequests(relay, (message) => this.emit('message', message), requestTimeouts);
     relay.on('state', (state) => this.#onState(state));
     relay.on('message', (message) => this.#onMessage(message));
+    relay.on('connection-lost', (via) => this.requests.connectionLost(via));
   }
 
   /** Видимият таб (името е от времето с един терминал; ползват го страницата и `attach.mjs`). */
@@ -169,8 +155,9 @@ export class HostController extends EventEmitter {
    * парче за paste и `\r` в него става нов ред). Enter тръгва само ако сесията с host-а и
    * отвореният таб са същите: след смяна на пътя текстът може да е изгубен с падналата връзка,
    * а Enter би изпълнил стария ред в shell-а. Проверката е тук, защото тук се сменя сесията.
+   * С `afterImage` и празен ред чака: пътят на картинката току-що е поставен, както текст.
    */
-  line(text, contentId) {
+  line(text, contentId, { afterImage = false } = {}) {
     if (!this.#isLiveOpenTab(contentId)) return false;
     const session = this.relay.state.hostSession;
     const sendText = (value) => this.relay.send({ t: 'input', contentId, b64: Buffer.from(value, 'utf8').toString('base64') });
@@ -180,9 +167,34 @@ export class HostController extends EventEmitter {
       if (!this.#isLiveOpenTab(contentId) || this.relay.state.hostSession !== session) return;
       sendText('\r');
     };
-    if (text) setTimeout(enter, this.lineEnterDelayMs);
+    if (text || afterImage) this.#enterLater(enter);
     else enter();
     return true;
+  }
+
+  #enterLater(enter) {
+    const pending = new Promise((done) => {
+      setTimeout(() => {
+        if (this.pendingEnter === pending) this.pendingEnter = null;
+        enter();
+        done();
+      }, this.lineEnterDelayMs);
+    });
+    this.pendingEnter = pending;
+  }
+
+  /**
+   * Картинка за таба `contentId` (`b64` е целият файл). Изчаква Enter-а на току-що пратен ред: преди
+   * него пътят ѝ би влязъл в стария ред, а по-рано пратен Enter става нов ред в полето на агента.
+   */
+  pasteImage({ contentId, b64, ref }) {
+    if (this.pendingEnter) {
+      this.pendingEnter.then(() => this.pasteImage({ contentId, b64, ref }));
+      return;
+    }
+    const request = { kind: 'image.paste', ref };
+    if (!this.#isLiveOpenTab(contentId)) this.requests.fail(request, IMAGE_NOT_SENT);
+    else this.requests.send({ t: 'image.paste', contentId, b64 }, request);
   }
 
   /**
@@ -196,18 +208,15 @@ export class HostController extends EventEmitter {
   }
 
   suggest(ref) {
-    if (!this.openContentId) {
-      this.emit('message', { t: 'error', ref, kind: 'suggest', message: 'Няма отворен таб' });
-      return false;
-    }
-    return this.#request({ t: 'suggest', contentId: this.openContentId }, { kind: 'suggest', ref });
+    if (!this.openContentId) return this.requests.fail({ kind: 'suggest', ref }, 'Няма отворен таб');
+    return this.requests.send({ t: 'suggest', contentId: this.openContentId }, { kind: 'suggest', ref });
   }
 
   /** Нов таб; `cols`/`rows` — началният размер (ОП27), само заедно и само цели числа. */
   newTab({ worktreeId, cols, rows, ref }) {
     const sized = Number.isInteger(cols) && Number.isInteger(rows) && cols > 0 && rows > 0;
     const message = sized ? { t: 'tab.new', worktreeId, cols, rows } : { t: 'tab.new', worktreeId };
-    return this.#request(message, { kind: 'tab.new', ref });
+    return this.requests.send(message, { kind: 'tab.new', ref });
   }
 
   /**
@@ -217,22 +226,21 @@ export class HostController extends EventEmitter {
   newWorktree({ repositoryId, name, cols, rows, ref }) {
     const trimmed = typeof name === 'string' ? name.trim() : '';
     if (!trimmed) {
-      this.emit('message', { t: 'error', ref, kind: 'worktree.new', message: 'Няма име на branch', code: 'worktree_invalid' });
-      return false;
+      return this.requests.fail({ kind: 'worktree.new', ref }, 'Няма име на branch', 'worktree_invalid');
     }
     const sized = Number.isInteger(cols) && Number.isInteger(rows) && cols > 0 && rows > 0;
     const message = { t: 'worktree.new', repositoryId, name: trimmed, ...(sized ? { cols, rows } : {}) };
-    return this.#request(message, { kind: 'worktree.new', ref });
+    return this.requests.send(message, { kind: 'worktree.new', ref });
   }
 
   /** Изтрива worktree на Mac-а (ЗД13); branch-ът остава. */
   deleteWorktree({ worktreeId, ref }) {
-    return this.#request({ t: 'worktree.delete', worktreeId }, { kind: 'worktree.delete', ref });
+    return this.requests.send({ t: 'worktree.delete', worktreeId }, { kind: 'worktree.delete', ref });
   }
 
   /** Mac-ът да прочете worktree-тата наново (ЗД13); отговорът е `list` със същото `id`. */
   refreshWorktrees({ ref }) {
-    return this.#request({ t: 'worktrees.refresh' }, { kind: 'worktrees.refresh', ref });
+    return this.requests.send({ t: 'worktrees.refresh' }, { kind: 'worktrees.refresh', ref });
   }
 
   /** Нов ключ за връзка: старите табове и списъкът са на стария relay. */
@@ -248,40 +256,6 @@ export class HostController extends EventEmitter {
   }
 
   // ---- вътрешно ----
-
-  /** Заявка с `id`; отговорът (или грешка, или таймаут) стига до страницата с нейния `ref`. */
-  #request(message, request) {
-    const fail = (text, code) => {
-      this.emit('message', { t: 'error', ...request, message: text, ...(code ? { code } : {}) });
-      return false;
-    };
-    const session = this.relay.state.hostSession;
-    if (session == null) return fail('Няма връзка с Mac-а');
-    const id = this.relay.nextId();
-    if (!this.relay.send({ ...message, id })) return fail('Няма връзка — не е изпратено');
-    const bound = SESSION_BOUND.includes(request.kind);
-    const timer = setTimeout(() => {
-      if (!this.pending.delete(id)) return;
-      if (bound) fail('Mac-ът не отговори навреме', WORKTREE_LOST);
-      else fail(request.kind === 'tab.new' ? 'Mac-ът не отвори таб навреме' : 'Mac-ът не отговори навреме');
-    }, this.timeouts[request.kind] ?? this.tabNewTimeoutMs);
-    this.pending.set(id, { ...request, timer, session });
-    return true;
-  }
-
-  /**
-   * К2, К7: отговорът на `worktree.*` идва само по връзката, по която е тръгнала заявката. Нова
-   * сесия с host-а (reconnect, LAN ↔ Relay) значи, че той няма да дойде, а Mac-ът продължава
-   * да създава. Страницата казва това веднага, вместо да чака 320 s.
-   */
-  #dropWorktreeWaits(session) {
-    for (const [id, request] of this.pending) {
-      if (!SESSION_BOUND.includes(request.kind) || request.session === session) continue;
-      clearTimeout(request.timer);
-      this.pending.delete(id);
-      this.emit('message', { t: 'error', kind: request.kind, ref: request.ref, message: 'Връзката с Mac-а падна', code: WORKTREE_LOST });
-    }
-  }
 
   /** `caps` на текущия път: `keep` — с `attach.keep`; `single` — без него; `unknown` — `hello` още няма. */
   #keepMode() {
@@ -402,7 +376,7 @@ export class HostController extends EventEmitter {
       return;
     }
     this.hostSession = state.hostSession;
-    this.#dropWorktreeWaits(state.hostSession);
+    this.requests.sessionChanged(state.hostSession);
     // Нова сесия (или никаква): host-ът е забравил всички attach-ове и watch-а.
     for (const contentId of this.kept) this.needsAttach.add(contentId);
     this.attachedIn.clear();
@@ -435,11 +409,8 @@ export class HostController extends EventEmitter {
     this.#dropClosedTabs(message);
     this.emit('message', this.lastList);
     // Отговорът на „Опресни“ е `list` със същото id (ЗД13): страницата спира да чака.
-    const request = message.id != null ? this.pending.get(message.id) : null;
-    if (request?.kind !== 'worktrees.refresh') return;
-    clearTimeout(request.timer);
-    this.pending.delete(message.id);
-    this.emit('message', { t: 'worktrees.refresh', ref: request.ref, kind: request.kind });
+    const request = this.requests.take(message.id, 'worktrees.refresh');
+    if (request) this.emit('message', { t: 'worktrees.refresh', ref: request.ref, kind: request.kind });
   }
 
   /**
@@ -481,14 +452,12 @@ export class HostController extends EventEmitter {
   }
 
   #onReply(message) {
-    const request = message.id != null ? this.pending.get(message.id) : null;
+    const request = this.requests.take(message.id);
     if (!request) {
       // Грешка без наша заявка (напр. „not attached“) — пак се показва, както в Android.
       if (message.t === 'error') this.emit('message', message);
       return;
     }
-    clearTimeout(request.timer);
-    this.pending.delete(message.id);
     if (['tab.new', 'worktree.new', 'worktree.delete'].includes(message.t)) this.refresh();
     this.emit('message', { ...message, ref: request.ref, kind: request.kind });
   }

@@ -3,18 +3,19 @@
 
 import { $, el, toast } from './dom.js';
 import { nextRef, ui } from './ui-state.js';
+import { IMAGE_PENDING } from './image-composer.js';
 import { LINE_NOT_SENT } from './line-not-sent.js';
 
 let link = null;
 let terminal = null;
+/** `{busy, hasDrafts, refusal, sendDrafts}` — картинките в полето. */
+let images = null;
 
 export function initSuggestions(deps) {
-  ({ link, terminal } = deps);
+  ({ link, terminal, images } = deps);
   $('line-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    // КЛ5: неизпратен ред остава в полето, иначе би се изгубил без дума.
-    if (sendLine($('line-input').value)) $('line-input').value = '';
-    else toast(LINE_NOT_SENT);
+    submitLine();
   });
   $('line-input').addEventListener('keydown', (e) => {
     if (e.key === 'Escape') toggleLine(false);
@@ -27,10 +28,28 @@ export function toggleLine(show = $('line-form').hidden) {
   else terminal.focus();
 }
 
-function sendLine(text) {
-  if (ui.phase !== 'live') return false;
-  link.send({ t: 'line', text, contentId: ui.openContentId });
-  return true;
+/** Полето: картинките една по една, после текстът и Enter. Неизпратеното остава в него. */
+async function submitLine() {
+  const input = $('line-input');
+  if (images.busy()) return toast(IMAGE_PENDING);
+  if (ui.phase !== 'live') return toast(LINE_NOT_SENT);
+  const contentId = ui.openContentId;
+  const withImages = images.hasDrafts();
+  if (withImages) {
+    const refusal = images.refusal();
+    if (refusal) return toast(refusal);
+    // Текст, променен по средата, би тръгнал наполовина видян.
+    input.readOnly = true;
+    const accepted = await images.sendDrafts(contentId);
+    input.readOnly = false;
+    if (!accepted) return undefined;
+  }
+  // Докато картинките са пътували, табът може да е сменен или откачен.
+  if (ui.phase !== 'live' || ui.openContentId !== contentId) return toast(LINE_NOT_SENT);
+  const sent = link.send({ t: 'line', text: input.value, contentId, ...(withImages ? { afterImage: true } : {}) });
+  if (!sent) return toast(LINE_NOT_SENT);
+  input.value = '';
+  return undefined;
 }
 
 /**
@@ -61,10 +80,13 @@ export function showSuggestions(items) {
 function suggestionItem(text) {
   const item = el('div', 'item', text);
   item.addEventListener('click', () => {
+    // Полето още се праща: смененият текст би тръгнал без потвърждение.
+    if ($('line-input').readOnly) return toast(IMAGE_PENDING);
     closeSuggestions();
     toggleLine(true);
     $('line-input').value = text;
     $('line-input').focus();
+    return undefined;
   });
   return item;
 }

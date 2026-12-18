@@ -25,6 +25,8 @@
 //   mock-resize   — host-ът сменя размера на 100x30 и праща `size`;
 //   mock-resize-fail / mock-resize-ok — следващите `resize` на този таб връщат `error` с
 //                   `code:"resize_failed"` / пак минават;
+//   mock-image-fail / mock-image-silent / mock-image-ok — следващите `image.paste` на този таб връщат
+//                   `image_failed` / остават без отговор / пак минават;
 //   mock-await    — агентът на този таб чака вход (`awaitingInput`), за известията;
 //   mock-busy     — агентът пак работи (`busy`);
 //   mock-offline  — host-ът „изчезва“ от relay-а за 5 s (MOCK_OFFLINE_MS; `relay hostOnline:false`, после
@@ -67,6 +69,7 @@
 // `exit` в shell-а затваря таба, както на Mac-а. Строго поле от грешен тип (`keep`, `on`, `hold`,
 // `tabId`, `paneId`) спира кадъра без отговор. Всеки таб носи `busy`: зает е таб с агент или
 // `working`, чист shell — не (mock-ът не следи процесите в shell-а).
+// `image.paste` записва картинката във временна папка и пише пътя ѝ в таба; отказите са като на Mac-а.
 // Старият host (MOCK_LEGACY) не знае нищо от това.
 //
 // LAN пътят (раздел „LAN shortcut“ в протокола): wss://127.0.0.1:LAN_PORT/lan (8788), от
@@ -74,7 +77,7 @@
 // `hello`. LAN=0 го изключва.
 //
 // Модулите: mock-config (средата), mock-hosts (Mac-овете), mock-clients (връзките), mock-sessions
-// (shell-овете, attach и resize), mock-list (`list` и `watch`), mock-tabs (табове и pane-ове),
+// (shell-овете, attach и resize), mock-images (`image.paste`), mock-list (`list` и `watch`), mock-tabs (табове и pane-ове),
 // mock-worktrees (worktree.*), mock-lan (LAN endpoint-ът). Тук са само `relay`, `hello`, редовете
 // в таб и разпределянето на съобщенията.
 
@@ -83,6 +86,7 @@ import { WebSocketServer } from 'ws';
 import { authorized, clients, rejectUpgrade, send } from './mock-clients.mjs';
 import { KEY, OFFLINE_MS, OLD_RELAY, PORT } from './mock-config.mjs';
 import { hostList, hosts, officeHost } from './mock-hosts.mjs';
+import { pasteImage } from './mock-images.mjs';
 import { lanOffer, lanWss, setLan, startLanAtBoot } from './mock-lan.mjs';
 import { sendList, watch } from './mock-list.mjs';
 import { log } from './mock-log.mjs';
@@ -92,7 +96,7 @@ import { newTab, paneClose, paneSplit, tabClose } from './mock-tabs.mjs';
 import { deleteWorktree, newWorktree, refreshWorktrees } from './mock-worktrees.mjs';
 
 /** Какво знае host-ът отгоре на основните съобщения (`hello.caps`). */
-const CAPS = ['attach.keep', 'watch', 'layout', 'tab.close', 'pane.split', 'pane.close', 'resize.hold'];
+const CAPS = ['attach.keep', 'watch', 'layout', 'tab.close', 'pane.split', 'pane.close', 'resize.hold', 'image.paste'];
 
 /** `relay` за един клиент: своят `host` и `hostOnline`, общ списък. */
 function relayMessage(c) {
@@ -111,6 +115,9 @@ const lineCommands = {
   'mock-resize': (s) => resizeFromMac(s, 100, 30),
   'mock-resize-fail': (s) => { s.resizeFails = true; },
   'mock-resize-ok': (s) => { s.resizeFails = false; },
+  'mock-image-fail': (s) => { s.imageMode = 'fail'; },
+  'mock-image-silent': (s) => { s.imageMode = 'silent'; },
+  'mock-image-ok': (s) => { s.imageMode = null; },
   'mock-await': (s) => setActivity(s.host, s.contentId, 'awaitingInput'),
   'mock-busy': (s) => setActivity(s.host, s.contentId, 'busy'),
   'mock-rename': (s) => toggleHostName(s.host),
@@ -224,6 +231,7 @@ const messageHandlers = {
   detach,
   input,
   resize,
+  'image.paste': pasteImage,
   'tab.new': newTab,
   'worktree.new': newWorktree,
   'worktree.delete': deleteWorktree,
@@ -311,8 +319,8 @@ function onClientText(c, endpoint, text) {
     log('bad json', { endpoint, client: c.id, text });
     return;
   }
-  // `input` има свой ред с hex, а `list` идва на 3 s и само би шумял.
-  if (msg.t !== 'input' && msg.t !== 'list') log('message received', { endpoint, type: msg.t, client: c.id, text });
+  // `input` има свой ред с hex, `list` идва на 3 s и само би шумял, а `image.paste` носи до 2,8 MB.
+  if (!['input', 'list', 'image.paste'].includes(msg.t)) log('message received', { endpoint, type: msg.t, client: c.id, text });
   handle(c, msg);
 }
 

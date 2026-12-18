@@ -154,12 +154,11 @@ export class BrowserLink {
       close: () => this.host.close(),
       input: (_ws, m) => str(m.b64) && this.host.input(m.b64, m.contentId),
       line: (ws, m) => this.#line(ws, m),
+      'image.paste': (_ws, m) => this.#pasteImage(m),
       suggest: (_ws, m) => this.host.suggest(m.ref ?? null),
       resize: (_ws, m) => this.#resize(m),
       'tab.new': (_ws, m) => str(m.worktreeId) && this.host.newTab({ worktreeId: m.worktreeId, cols: m.cols, rows: m.rows, ref: m.ref ?? null }),
-      'worktree.new': (_ws, m) => str(m.repositoryId) && this.host.newWorktree({
-        repositoryId: m.repositoryId, name: m.name, cols: m.cols, rows: m.rows, ref: m.ref ?? null,
-      }),
+      'worktree.new': (_ws, m) => this.#newWorktree(m),
       'worktree.delete': (_ws, m) => str(m.worktreeId) && this.host.deleteWorktree({ worktreeId: m.worktreeId, ref: m.ref ?? null }),
       'worktrees.refresh': (_ws, m) => this.host.refreshWorktrees({ ref: m.ref ?? null }),
       refresh: () => this.host.refresh(),
@@ -174,8 +173,19 @@ export class BrowserLink {
    * връща с текста си: страницата вече е изчистила полето и иначе редът би се изгубил без дума.
    */
   #line(ws, m) {
-    if (!str(m.text) || this.host.line(m.text, m.contentId)) return;
+    if (!str(m.text) || this.host.line(m.text, m.contentId, { afterImage: m.afterImage === true })) return;
     this.#send(ws, { t: 'error', kind: 'line', message: LINE_NOT_SENT, text: m.text, contentId: str(m.contentId) ? m.contentId : null });
+  }
+
+  #newWorktree({ repositoryId, name, cols, rows, ref = null }) {
+    if (str(repositoryId)) this.host.newWorktree({ repositoryId, name, cols, rows, ref });
+  }
+
+  /** В лога е само големината: картинката и името ѝ са лични. */
+  #pasteImage(m) {
+    if (!str(m.contentId) || !str(m.b64)) return;
+    this.log.info('terminal.image_requested', { b64_chars: m.b64.length });
+    this.host.pasteImage({ contentId: m.contentId, b64: m.b64, ref: m.ref ?? null });
   }
 
   #resize(m) {
