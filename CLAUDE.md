@@ -158,7 +158,7 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   `tabs[].agents` — Codex не е там преди първия си prompt). Извън „Живи клавиши“ картинката е миниатюра
   в полето и **нищо не тръгва до „Прати“** (решение на собственика, 2026-12-18); при „Живи клавиши“ тръгва
   веднага, без Enter. Kotlin и JS са с еднакви правила и тестове: `ImageComposer` / `image-composer.js`,
-  `ImageSizing` / `image-sizing.js`. Дизайн: `docs/plans/2026-12-18-image-paste-design.md`.
+  `ImageSizing` / `image-sizing.js`. Дизайн: `docs/plans/done/2026-12-18-image-paste-design.md`.
 - Галерията е друг екран и **къса връзката**: картинката чака нов `attached` и `caps` (`ImagePaster`,
   30 s), а launcher-ът е в `TerminalScreen`, не в бутона, който изчезва с `caps`.
 - Полето за ред е `OutlinedTextField` с `TextFieldState` (`LineField`): `contentReceiver` (картинки от
@@ -175,12 +175,12 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   Claude Code трие старата в един `out`, а клетките на новата идват в следващия. Всеки нов път за текст
   от страницата минава през `TerminalImages.plainText` / `cellText`, иначе невидимите знаци влизат в
   копираното. Клетките и разборът им са на две места (Kotlin и JS) и се сменят заедно. Дизайн:
-  `docs/plans/2026-12-18-terminal-images-design.md`.
+  `docs/plans/done/2026-12-18-terminal-images-design.md`.
 - **Докосната миниатюра** се отваря на цял екран (`ImageViewerDialog`). Страницата дава картинката като ново PNG
   (`supa.tap` → `SupaBridge.tapImage`): чуждото PNG не се декодира извън sandbox-а на WebView-то. Пратените от
   телефона JPEG-и стоят само в паметта (`TerminalImages.addSent`, до 24 MB), никога на диска. Коя е голямата
   картинка, решава `OriginalFinder` по съдържанието, не по реда; при съмнение остава малкото копие. Дизайн:
-  `docs/plans/2026-12-18-tap-image-design.md`.
+  `docs/plans/done/2026-12-18-tap-image-design.md`.
 - Маркиране за копиране: дългото натискане се хваща в Android (`GestureDetector` в
   `TerminalWebView`), не в страницата — Chromium прекъсва докосването на страницата
   (touchcancel), щом сам познае дълго натискане, и плъзгането не стига до JS. Не слагай
