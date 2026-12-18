@@ -14,6 +14,9 @@ import { clipboardText } from './osc52.js';
 import { findUrls, isWebUrl, wrappedLine } from './terminal-links.js';
 import { moveSelection, selectionKey, selectionStep } from './selection-keys.js';
 
+/** От `/vendor/terminal-images.js`: картинките в изхода и текстът без клетките им. */
+const { TerminalImages } = window;
+
 const MIN_FONT = 6;
 const MAX_FONT = 22;
 const BASE_FONT = 14;
@@ -93,6 +96,7 @@ export class TerminalView {
     this.onClipboard = onClipboard;
     this.term = new window.Terminal(XTERM_OPTIONS);
     this.term.open(container);
+    this.images = new TerminalImages(this.term, () => this.term.element.querySelector('.xterm-screen'));
     this.#blockReplies();
     this.#wireClipboard();
     this.#wireInput();
@@ -141,7 +145,7 @@ export class TerminalView {
     });
     this.container.addEventListener('copy', (e) => {
       if (!this.term.hasSelection()) return;
-      e.clipboardData.setData('text/plain', this.term.getSelection().trim());
+      e.clipboardData.setData('text/plain', TerminalImages.plainText(this.term.getSelection()).trim());
       e.preventDefault();
       e.stopPropagation();
     }, true);
@@ -194,7 +198,7 @@ export class TerminalView {
   /** Адресите в реда `row` и в пренесените му части, с първата и последната им клетка. */
   #linksAround(row) {
     const buffer = this.term.buffer.active;
-    const line = wrappedLine(buffer, row);
+    const line = wrappedLine(buffer, row, TerminalImages.cellText);
     return findUrls(line.text).map(({ start, end, url }) => {
       const first = line.cells[start];
       const last = line.cells[end - 1];
@@ -343,6 +347,20 @@ export class TerminalView {
     this.term.write(decode(b64));
   }
 
+  showImage({ id, b64, cols, rows }) {
+    this.images.show(id, { b64, cols, rows });
+  }
+
+  placeImage({ id, cols, rows }) {
+    this.images.place(id, cols, rows);
+  }
+
+  /** В опашката след вече подадения изход: той може да е сменил клетките ѝ. */
+  dropImage({ id }) {
+    const image = this.images.get(id);
+    this.term.write('', () => this.images.retire(id, image));
+  }
+
   clear() {
     this.term.reset();
   }
@@ -360,7 +378,7 @@ export class TerminalView {
   allText() {
     const buffer = this.term.buffer.active;
     const lines = [];
-    for (let i = 0; i < buffer.length; i++) lines.push(buffer.getLine(i)?.translateToString(true) ?? '');
+    for (let i = 0; i < buffer.length; i++) lines.push(TerminalImages.plainText(buffer.getLine(i)?.translateToString(true) ?? ''));
     while (lines.length && lines.at(-1) === '') lines.pop();
     return lines.join('\n');
   }

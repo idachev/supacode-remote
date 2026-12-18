@@ -55,6 +55,25 @@ test('страницата и WebSocket-ът се дават само за local
   }
 });
 
+test('страницата може да се инсталира: manifest с името и иконите в обявените размери', async () => {
+  const get = async (path) => {
+    const res = await fetch(`http://localhost:${port}${path}`);
+    assert.equal(res.status, 200, path);
+    return { type: res.headers.get('content-type'), body: Buffer.from(await res.arrayBuffer()) };
+  };
+  const page = (await get('/')).body.toString('utf8');
+  const { type, body } = await get(/rel="manifest" href="([^"]+)"/.exec(page)[1]);
+  assert.match(type, /^application\/manifest\+json/);
+  const manifest = JSON.parse(body.toString('utf8'));
+  assert.deepEqual([manifest.name, manifest.display, manifest.start_url, manifest.scope], ['Supacode Remote', 'standalone', '/', '/']);
+  const touch = { src: /rel="apple-touch-icon" href="([^"]+)"/.exec(page)[1], sizes: '180x180' };
+  for (const { src, sizes } of [...manifest.icons, touch]) {
+    const icon = await get(src);
+    assert.equal(icon.type, 'image/png', src);
+    assert.equal(`${icon.body.readUInt32BE(16)}x${icon.body.readUInt32BE(20)}`, sizes, src);
+  }
+});
+
 function postImage(body, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({

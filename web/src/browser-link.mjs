@@ -14,6 +14,7 @@ import WebSocket from 'ws';
 import { LINE_NOT_SENT } from '../public/line-not-sent.js';
 import { silentLogger } from './log.mjs';
 import { parseConnectionKey, relayLabel } from './protocol.mjs';
+import { TerminalImages } from './terminal-images.mjs';
 
 /** Само JSON обект: `null`, масив или число от страницата се прескачат. */
 function parseObject(text) {
@@ -29,6 +30,9 @@ const str = (v) => typeof v === 'string';
 const BAD_KEY = 'Ключът е „relay/ключ“, напр. relay.example.com/abcde-fghij-…';
 
 export class BrowserLink {
+  /** Само за страницата: `attach.mjs` е в Ghostty, който сам рисува картинките. */
+  images = new TerminalImages();
+
   constructor({ relay, host, config, log = silentLogger, build = null }) {
     this.log = log;
     /** Кой код върти сървърът (УА14); `null` в тестове без него. */
@@ -55,7 +59,9 @@ export class BrowserLink {
       this.#sendState();
       this.#autoSelect(state);
     });
-    this.host.on('message', (message) => this.#send(this.active, message));
+    this.host.on('message', (message) => {
+      for (const frame of this.images.frames(message)) this.#send(this.active, frame);
+    });
   }
 
   /** Чете записания ключ и тръгва към relay-а. */
@@ -126,8 +132,7 @@ export class BrowserLink {
     await this.config.save({ connectionKey: this.connectionKey, selectedHostId: id });
     this.selectedHostId = id;
     this.log.info('host.selected', { host_id: id });
-    this.host.reset();
-    this.#send(this.active, { t: 'reset' });
+    this.#resetPage(this.active);
     this.relay.configure(this.settings, id);
     this.#sendState();
   }
@@ -231,10 +236,15 @@ export class BrowserLink {
     const same = this.settings && this.settings.baseUrl === settings.baseUrl && this.settings.apiKey === settings.apiKey;
     this.settings = settings;
     if (!same) {
-      this.host.reset();
-      this.#send(ws, { t: 'reset' });
+      this.#resetPage(ws);
     }
     this.relay.configure(settings, this.selectedHostId);
+  }
+
+  #resetPage(ws) {
+    this.host.reset();
+    this.images.clear();
+    this.#send(ws, { t: 'reset' });
   }
 
   #sendState() {

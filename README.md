@@ -58,7 +58,9 @@ in the fork.
   phone shrinks it and drops its metadata, the Mac pastes its path, and Claude Code and Codex show
   `[Image #N]`. Needs Android 9 and a Mac that supports `image.paste`.
 - **Thumbnails in the output**: images that Claude Code draws in the terminal (kitty graphics with
-  Unicode placeholders) are shown in place.
+  Unicode placeholders) are shown in place. Tap one to open it full screen; an image sent from this phone
+  opens in full size (kept in memory only), any other as the small copy from the output. The web app
+  shows the thumbnails too, without the tap.
 - **Close tab**: ✕ at the far right of the key row closes the tab on the Mac (`tab.close`, like
   ⌘W), always after a confirmation. Shown only when the Mac supports it.
 - **Live keys**: a mode where every key from the phone keyboard goes to the terminal at once,
@@ -192,6 +194,11 @@ web/run.sh               # npm install when needed, then http://localhost:8790 o
 PORT=8791 web/run.sh     # another port; --no-open skips the browser
 cd web && npm test       # Node tests, including tests against tools/mock-host.mjs; files run in parallel
 ```
+
+To have it as an app with its own window and icon, run it at login (`web/login-agent.sh install`), open
+http://localhost:8790 and install it: in Chrome with the install icon in the address bar (or ⋮ →
+Cast, save and share → Install page as app), in Safari with File → Add to Dock. The app is only the
+window; the server must be running. Only one window controls the Mac at a time.
 
 The connection key is stored in `~/.config/supacode-remote-web/config.json` (mode 0600). The
 tab keeps the Mac's size and the font fits the window; a new tab starts at the size that fits

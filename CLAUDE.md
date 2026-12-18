@@ -175,7 +175,12 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   Claude Code трие старата в един `out`, а клетките на новата идват в следващия. Всеки нов път за текст
   от страницата минава през `TerminalImages.plainText` / `cellText`, иначе невидимите знаци влизат в
   копираното. Клетките и разборът им са на две места (Kotlin и JS) и се сменят заедно. Дизайн:
-  `docs/plans/2026-12-18-terminal-images-design.md`. Уеб app-ът още показва квадратчета.
+  `docs/plans/2026-12-18-terminal-images-design.md`.
+- **Докосната миниатюра** се отваря на цял екран (`ImageViewerDialog`). Страницата дава картинката като ново PNG
+  (`supa.tap` → `SupaBridge.tapImage`): чуждото PNG не се декодира извън sandbox-а на WebView-то. Пратените от
+  телефона JPEG-и стоят само в паметта (`TerminalImages.addSent`, до 24 MB), никога на диска. Коя е голямата
+  картинка, решава `OriginalFinder` по съдържанието, не по реда; при съмнение остава малкото копие. Дизайн:
+  `docs/plans/2026-12-18-tap-image-design.md`.
 - Маркиране за копиране: дългото натискане се хваща в Android (`GestureDetector` в
   `TerminalWebView`), не в страницата — Chromium прекъсва докосването на страницата
   (touchcancel), щом сам познае дълго натискане, и плъзгането не стига до JS. Не слагай
@@ -284,6 +289,10 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
 - Логът на сървъра е един JSON ред на събитие (`src/log.mjs`, `LOG_LEVEL`); конзолата на
   браузъра е четим текст (`public/log.js`). Двата ползват един форматер (`public/log-format.js`).
   Не се логват ключът, адресът на relay-а и имена на Mac-ове.
+- Сървърът чете файловете на страницата веднъж, при пускане (`src/static-files.mjs`): промяна в `public/` се вижда
+  след рестарт, също като в `src/`. Четени от диска, те идваха нови при стар сървър и страницата спираше.
+- Инсталира се като приложение (`public/manifest.webmanifest`, без service worker: страницата трябва да е от
+  пуснатия сървър). Иконите са от знака на Android; `test/install.e2e.test.mjs` пита самия Chrome какво му пречи.
 - Кой код върти сървърът (УА14): при пускане `src/build-info.mjs` чете SHA на checkout-а и дали има
   промени в проследените файлове; „Настройка“ показва „Уеб app <sha> · пуснат … UTC“, а
   `server.started` в лога носи `sha` и `dirty`.
@@ -303,6 +312,11 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
 - Картинките се смаляват в страницата (canvas). Каквото браузърът не чете (HEIC в Chrome), минава през
   `POST /image/jpeg` на локалния сървър (`sips` на macOS, `Host` и `Origin` както `/ws`). Картинка, име
   на файл и `b64` не се логват.
+- **Картинките в изхода** са както в Android, а филтърът и кешът са в Node (`src/kitty-filter.mjs`,
+  `src/terminal-images.mjs`, в `BrowserLink`): картинките преживяват презареждане на страницата, а
+  `attach.mjs` дава на Ghostty целия поток. Страницата ползва същия `terminal-images.js` от assets на Android
+  (`/vendor/terminal-images.js`): промяна в него минава и през тестовете на двете страници. Тестове:
+  `terminal-images.test.mjs`, `image-output.e2e.test.mjs`.
 - xterm.js не отговаря на въпросите на програмата (parser hooks в `public/terminal.js`): отговаря
   Ghostty на Mac-а.
 - Линковете (http/https и OSC 8) се отварят с клик в нов таб: link provider в `public/terminal.js`,

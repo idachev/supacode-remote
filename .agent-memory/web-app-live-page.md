@@ -13,5 +13,7 @@ description: Read before opening or probing the running web app on port 8790 —
   на друг порт (`PORT=8791 web/run.sh --no-open`). Живият app се проверява само по лога:
   `server.started` носи `sha` и `dirty` (`~/Library/Logs/supacode-remote-web.log`) и `curl` към
   `/`.
+- Сървърът чете `public/` и `terminal-images.js` на Android при пускане, затова работа в checkout-а не чупи
+  отворената страница на собственика. Преди 2026-12-18 ги четеше от диска и нова страница спираше при стар сървър.
 - След промени в `web/` app-ът се рестартира с `cd web && ./login-agent.sh install`. Чака се с
   `curl --retry-connrefused`, защото веднага след install порт 8790 още не отговаря.

@@ -60,16 +60,16 @@ export function findUrls(text) {
  *
  * Широк знак, който не влиза в последната клетка, xterm.js пренася на следващия ред и оставя
  * клетката празна (без знак, не интервал). Пред пренесен ред такива клетки се пропускат: иначе
- * интервал би разделил адреса.
+ * интервал би разделил адреса. `cellText` дава текста на клетка: тези на картинка са празно място.
  */
-export function wrappedLine(buffer, row) {
+export function wrappedLine(buffer, row, cellText = (chars) => chars) {
   const result = { text: '', cells: [] };
   if (!buffer.getLine(row)) return result;
   const first = firstRowOf(buffer, row);
   for (let y = first; y < buffer.length; y++) {
     const line = buffer.getLine(y);
     if (!line || (y > first && !line.isWrapped)) break;
-    const part = rowText(line, y, writtenEnd(buffer, line, y));
+    const part = rowText({ line, y, end: writtenEnd(buffer, line, y) }, cellText);
     result.text += part.text;
     result.cells.push(...part.cells);
   }
@@ -92,13 +92,13 @@ function writtenEnd(buffer, line, y) {
 }
 
 /** Знаците на реда `y` до клетка `end` и клетката на всеки code unit. */
-function rowText(line, y, end) {
+function rowText({ line, y, end }, cellText) {
   let text = '';
   const cells = [];
   for (let x = 0; x < end; x++) {
     const cell = line.getCell(x);
     if (!cell || cell.getWidth() === 0) continue;
-    const chars = cell.getChars() || ' ';
+    const chars = cellText(cell.getChars()) || ' ';
     text += chars;
     for (let i = 0; i < chars.length; i++) cells.push({ x, y });
   }

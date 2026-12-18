@@ -5,9 +5,6 @@
 // (`Origin`). Иначе чужд сайт в същия браузър би писал в терминалите на Mac-а.
 
 import { createServer as createHttpServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { dirname, extname, join, normalize, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { BrowserLink } from './browser-link.mjs';
 import { ConfigStore } from './config-store.mjs';
@@ -15,31 +12,10 @@ import { HostController } from './host-controller.mjs';
 import { readBody, toJpeg } from './image-convert.mjs';
 import { RelayClient } from './relay-client.mjs';
 import { silentLogger } from './log.mjs';
-
-const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PUBLIC_DIR = join(WEB_DIR, 'public');
-const XTERM_DIR = join(WEB_DIR, 'node_modules', '@xterm', 'xterm');
+import { loadStaticFiles } from './static-files.mjs';
 
 /** Картинка от 2 MiB е ~2,8 MB в base64. */
 const MAX_PAGE_MESSAGE_BYTES = 4 * 1024 * 1024;
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-};
-
-/** Файлът за пътя от URL-а, или `null`, ако излиза извън позволените папки. */
-function resolveStatic(pathname) {
-  if (pathname === '/') return join(PUBLIC_DIR, 'index.html');
-  if (pathname === '/vendor/xterm.js') return join(XTERM_DIR, 'lib', 'xterm.js');
-  if (pathname === '/vendor/xterm.css') return join(XTERM_DIR, 'css', 'xterm.css');
-  const file = normalize(join(PUBLIC_DIR, decodeURIComponent(pathname)));
-  return file.startsWith(PUBLIC_DIR + sep) ? file : null;
-}
 
 const SECURITY_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 
@@ -51,30 +27,15 @@ function pathOf(url) {
   }
 }
 
-function staticFileFor(url) {
-  const path = pathOf(url);
-  if (!path) return null;
-  try {
-    return resolveStatic(path);
-  } catch {
-    // Счупено %-кодиране в пътя.
-    return null;
-  }
-}
-
-/** Страницата и нейните файлове. Иконата е в самата страница; браузърът пак пита за нея. */
-async function serveStatic(req, res) {
+/** Страницата и нейните файлове. Иконата е обявена в нея; браузърът пак пита за `favicon.ico`. */
+function serveStatic(files, req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end();
-  if (req.url === '/favicon.ico') return res.writeHead(204).end();
-  const file = staticFileFor(req.url);
+  const path = pathOf(req.url);
+  if (path === '/favicon.ico') return res.writeHead(204).end();
+  const file = files.get(path);
   if (!file) return res.writeHead(404).end('not found');
-  try {
-    const body = await readFile(file);
-    res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', ...SECURITY_HEADERS });
-    return res.end(req.method === 'HEAD' ? undefined : body);
-  } catch {
-    return res.writeHead(404).end('not found');
-  }
+  res.writeHead(200, { 'Content-Type': file.type, ...SECURITY_HEADERS });
+  return res.end(req.method === 'HEAD' ? undefined : file.body);
 }
 
 /** `POST /image/jpeg`: картинка, която браузърът не чете, обратно като JPEG; 415 — не я чете и Mac-ът. */
@@ -91,9 +52,10 @@ async function convertImage(req, res, log) {
 
 /** Заявките на страницата — само за `localhost`; картинка — и само от страница със същия адрес. */
 function pageRequest({ guard, log }) {
+  const files = loadStaticFiles();
   return (req, res) => {
     if (!guard.host(req)) return res.writeHead(403).end('forbidden');
-    if (req.method !== 'POST' || req.url !== '/image/jpeg') return serveStatic(req, res);
+    if (req.method !== 'POST' || req.url !== '/image/jpeg') return serveStatic(files, req, res);
     if (!guard.origin(req)) return res.writeHead(403).end('forbidden');
     // Прекъснато или твърде голямо качване: `req` вече е затворен и отговор не може да тръгне.
     return convertImage(req, res, log).catch(() => res.destroy());

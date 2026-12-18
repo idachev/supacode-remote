@@ -129,6 +129,8 @@ button.danger { color: var(--error); }
 .line-image.failed, .line-image.unknown { border-color: var(--error); }
 .line-image button { position: absolute; top: -6px; right: -6px; padding: 0 5px; line-height: 16px; border-radius: 9px; }
 .line-form .error { margin: 0 0 6px; }
+/* Картинките в изхода са върху клетките; мишката остава за терминала под тях. */
+.terminal-images { position: absolute; left: 0; top: 0; pointer-events: none; }
 .xterm .xterm-viewport { scrollbar-width: thin; }
 
 .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center;
