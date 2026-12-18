@@ -3,14 +3,14 @@
 // а с `host=<id>` е свързан с този Mac.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { createServer } from '../src/http-server.mjs';
 import { pause, waitFor } from './helpers/mock.mjs';
 import { pageSocket } from './helpers/page-socket.mjs';
+import { tempDir } from './helpers/temp.mjs';
 
 const KEY = 'test-key';
 const closers = [];
@@ -50,7 +50,7 @@ async function fakeRelay(hosts) {
 }
 
 async function app(config) {
-  const dir = await mkdtemp(join(tmpdir(), 'supacode-web-hosts-'));
+  const dir = tempDir('hosts');
   await writeFile(join(dir, 'config.json'), JSON.stringify(config));
   const a = createServer({ port: 0, configDir: dir });
   const port = await a.listen();

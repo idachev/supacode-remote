@@ -256,7 +256,7 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   `app/build.gradle.kts`), уеб файловете — всеки в свой процес със свой mock. Затова клас или файл
   не разчита на друг. Проверки с един и същ setup, които не си влияят, стоят в **един** тест, с
   име за общото поведение и със съобщение коя е паднала. Общото на тестовете е в пакета `testing`
-  (Kotlin) и в `web/test/helpers/`. Страницата от `assets/terminal/` се тества в истински Chrome от
+  (Kotlin) и в `web/test/helpers/`; временна папка в уеб тест е `tempDir` оттам — трие се сама. Страницата от `assets/terminal/` се тества в истински Chrome от
   `web/test/android-terminal.e2e.test.mjs`.
 - Локален mock на relay + Mac: `cd tools && npm install && node mock-host.mjs` (входът; частите са в
   `tools/mock-*.mjs` по отговорност)

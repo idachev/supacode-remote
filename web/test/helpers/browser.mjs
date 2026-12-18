@@ -1,12 +1,10 @@
 // Страницата в истински браузър: mock, локалният сървър и Chrome без прозорец. Иска инсталиран
 // Google Chrome; без него тестовете се прескачат.
 import { after, test } from 'node:test';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from '../../src/http-server.mjs';
 import { startMock, waitFor } from './mock.mjs';
+import { tempDir } from './temp.mjs';
 
 /** Общите mock, сървър и страница на тестовия файл; затварят се в края му. `e2e` е `test` върху тях. */
 export async function openPage({ mockOptions, ...serverOptions } = {}) {
@@ -15,7 +13,7 @@ export async function openPage({ mockOptions, ...serverOptions } = {}) {
   after(() => mock.stop());
   const app = createServer({
     port: 0,
-    configDir: await mkdtemp(join(tmpdir(), 'supacode-web-e2e-')),
+    configDir: tempDir('e2e'),
     // Както при `connectHost`: пътят се връща на LAN бързо, а не след 10 s.
     relayTiming: { lanRetryFirstMs: 300, lanRetryMaxMs: 600 },
     ...serverOptions,

@@ -1,11 +1,11 @@
 // Табовете и worktree-тата на страницата в истински браузър срещу mock-а: размер, известия, живи
 // терминали, нов и изтрит worktree.
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openPage } from './helpers/browser.mjs';
 import { pause, waitFor } from './helpers/mock.mjs';
+import { tempDir } from './helpers/temp.mjs';
 import { RESIZE_REPLY_MS } from '../public/resize-feedback.js';
 
 const { mock, app, page, e2e, tab, worktree, openTab, waitLive, focusTerminal, typeInTerminal, saveKey, screenText, rowCount, waitPath, waitUrl, inputsSince } =
@@ -162,7 +162,7 @@ e2e('A → B → A пази скрола в историята', async () => {
 
 e2e('изходът на скрит таб стига до него', async () => {
   // Shell-ът чака файл: изходът идва чак след като табът е скрит.
-  const ready = join(await mkdtemp(join(tmpdir(), 'supacode-web-e2e-')), 'ready');
+  const ready = join(tempDir('e2e'), 'ready');
   await typeInTerminal(`clear; until [ -e ${ready} ]; do sleep 0.1; done; printf 'късно-%s\\n' A`);
   await openTab('codex review');
   let sent = '';

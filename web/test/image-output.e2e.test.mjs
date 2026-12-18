@@ -1,14 +1,14 @@
 // Картинките в изхода на страницата: mock-ът праща истински поток от shell, Node го чисти, а страницата рисува.
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openPage } from './helpers/browser.mjs';
 import { cell, command, transmit } from './helpers/kitty.mjs';
 import { waitFor } from './helpers/mock.mjs';
+import { tempDir } from './helpers/temp.mjs';
 
 const { page, e2e, worktree, openTab, typeInTerminal, saveKey, waitPath, screenText } = await openPage();
-const dir = await mkdtemp(join(tmpdir(), 'supacode-web-kitty-'));
+const dir = tempDir('kitty');
 const ROW_MARKS = [0x305, 0x30d, 0x30e, 0x310];
 const ID = 0x8f652e;
 

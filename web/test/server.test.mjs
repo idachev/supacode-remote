@@ -1,16 +1,16 @@
 // Локалният сървър: проверките на Host и Origin, „Настройка“ и втората страница.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from '../src/http-server.mjs';
 import { b64, pause, startMock, waitFor } from './helpers/mock.mjs';
 import { pageSocket } from './helpers/page-socket.mjs';
+import { tempDir } from './helpers/temp.mjs';
 
 const mock = await startMock();
-const configDir = await mkdtemp(join(tmpdir(), 'supacode-web-'));
+const configDir = tempDir('server');
 const build = { sha: 'abc1234', dirty: false, startedAt: '2026-11-20T05:04:23.000Z' };
 const app = createServer({ port: 0, configDir, build });
 const port = await app.listen();
@@ -162,7 +162,7 @@ test('нов ключ за връзка чисти таба и списъка н
 });
 
 test('записан счупен ключ — сървърът тръгва и иска нов ключ', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'supacode-web-bad-'));
+  const dir = tempDir('server');
   await writeFile(join(dir, 'config.json'), JSON.stringify({ connectionKey: 'https://example.com:bad/key' }));
   const other = createServer({ port: 0, configDir: dir });
   t.after(() => other.close());
