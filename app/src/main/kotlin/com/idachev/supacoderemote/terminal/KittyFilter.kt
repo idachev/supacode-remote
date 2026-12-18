@@ -126,13 +126,18 @@ class KittyFilter {
     else -> 1
   }
 
-  /** Чете тялото на командата до ST (`ESC \` или `U+009C`); друг ESC, CAN или SUB я прекъсва, както в xterm.js. */
+  /**
+   * Чете тялото на командата до ST (`ESC \` или `U+009C`). Друг ESC, CAN, SUB или знак извън ASCII я прекъсва,
+   * както в xterm.js; иначе изходът след нея би се загубил.
+   */
   private fun readCommand(input: ByteArray, from: Int, events: MutableList<KittyEvent>): Int {
     var end = from
-    while (end < input.size && input[end] !in BODY_STOPS) end++
+    while (end < input.size && !stopsBody(input[end])) end++
     append(input, from, end)
     return if (end == input.size) end else readBodyStop(input, end, events)
   }
+
+  private fun stopsBody(byte: Byte): Boolean = byte < 0 || byte == ESC || byte == CAN || byte == SUB
 
   private fun readBodyStop(input: ByteArray, end: Int, events: MutableList<KittyEvent>): Int {
     val stop = input[end]
@@ -145,13 +150,8 @@ class KittyFilter {
       finishCommand()?.let(events::add)
       return end + 2
     }
-    if (stop == ESC) {
-      dropCommand()
-      return end
-    }
-    // Друг знак със същия първи байт като U+009C е от тялото.
-    append(input, end, end + 1)
-    return end + 1
+    dropCommand()
+    return end
   }
 
   private fun finishCommand(): KittyEvent? {
@@ -181,7 +181,6 @@ class KittyFilter {
     const val SUB: Byte = 0x1A
     const val APC: Byte = '_'.code.toByte()
     val STRING_ENDS = arrayOf("\u001b\\".encodeToByteArray(), "\u009c".encodeToByteArray())
-    val BODY_STOPS = byteArrayOf(CAN, SUB) + STRING_ENDS.map { it[0] }
     val COMMAND_START = "\u001b_G".encodeToByteArray()
     val PREFIXES = arrayOf(COMMAND_START, KittyPlaceholders.PLACEHOLDER)
 

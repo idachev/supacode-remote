@@ -142,11 +142,11 @@ e2e('без данни има рамка; с данните идва карти�
   await waitFor(async () => (await term.at(9, 1)) === 'червено', 'картинката');
   // Квадратна в широко място: отстрани е празно.
   assert.deepEqual([await term.at(10, 1), await term.at(0, 1), await term.at(19, 1)], ['синьо', 'нищо', 'нищо']);
-  // Счупено PNG не остава „декодира се“: чака се самият отказ, защото рамката вече е там.
+  // Счупено PNG на мястото ѝ не остава „декодира се“.
   const refused = term.page.waitForEvent('console', { predicate: (m) => m.text().includes('terminal image not decoded'), timeout: 8_000 });
   await term.supa('showImage', ID, await term.page.evaluate(() => btoa('\x89PNG\r\n\x1a\n'.padEnd(60, '\x01'))), 20, 4);
   await refused;
-  // Ново рисуване след отказа: старото още има рамка.
+  // Рамката трябва да е и в ново рисуване, не само в това при отказа.
   await term.write('\x1b[1;4HX');
   await waitFor(async () => (await term.at(3, 0)) === 'нищо', 'новото рисуване');
   assert.equal(await term.at(0, 1), 'рамка');

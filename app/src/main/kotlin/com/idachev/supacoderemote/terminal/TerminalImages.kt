@@ -57,7 +57,7 @@ class TerminalImages(private val capBytes: Long = CAP_BYTES, private val perTerm
     /** Миниатюра на Claude Code е 50–100 KB. */
     const val CAP_BYTES = 16L * 1024 * 1024
 
-    /** Толкова декодирани картинки държи и страницата на таба. */
+    /** Толкова декодирани картинки държи и страницата на таба, и най-много още толкова изтрити, които се виждат. */
     const val PER_TERMINAL = 24
   }
 }

@@ -119,9 +119,10 @@ class KittyFilterTest {
     val rest = commands.drop(1).joinToString("")
     assertEquals(1, run(commands[0] + command("i=31,s=1,v=1,a=q,t=d,f=24;AAAA") + rest).second.size)
     assertEquals(listOf(KittyEvent.Delete(5)), run(commands[0] + command("a=d,d=I,i=5,q=2") + rest).second)
-    run(commands[0] + "\u001b_Gm=1;полов")
+    // Само ASCII: друг знак и сам прекъсва командата.
+    run(commands[0] + "\u001b_Gm=1;AAAA")
     filter.reset()
-    assertEquals("нов екран" to emptyList<KittyEvent>(), run("нов екран"))
+    assertEquals("screen" to emptyList<KittyEvent>(), run("screen"))
   }
 
   @Test
@@ -156,11 +157,15 @@ class KittyFilterTest {
   fun `прекъсната команда не поглъща изхода след нея`() {
     assertEquals("\u001b[1mтекст", run("\u001b_Ga=T,i=1;iVB\u001b[1mтекст").first)
     assertEquals("текст", run("\u001b_Ga=T,i=1;iVB\u0018текст").first)
+    // Знак извън ASCII прекъсва командата и в xterm.js; управляващите изпълнява той.
+    assertEquals("текст", run("\u001b_Ga=T,i=1;iVBтекст").first)
+    assertEquals("\u0085текст", run("\u001b_Ga=T,i=1;iVB\u0085текст").first)
+    assertEquals("\u009b1mтекст", run("\u001b_Ga=T,i=1;iVB\u009b1mтекст").first)
   }
 
   @Test
   fun `командата свършва и с еднознаковия ST, както в xterm_js, и когато е срязан`() {
-    val stream = ("\u001b_Ga=d,d=I,i=5\u009cтекст" + "\u001b_Ga=q;\u00a0AAAA\u009cоще").encodeToByteArray()
+    val stream = ("\u001b_Ga=d,d=I,i=5\u009cтекст" + "\u001b_Ga=q;AAAA\u009cоще").encodeToByteArray()
     val expected = "текстоще" to listOf<KittyEvent>(KittyEvent.Delete(5))
     assertEquals(expected, run(listOf(stream)))
     assertEquals("по байт", expected, run(stream.map { byteArrayOf(it) }))

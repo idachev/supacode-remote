@@ -246,7 +246,8 @@ class TerminalPoolImagesTest {
     output("A", "\u001b_Ga=T,U=1,f=100,i=5,m=1;iVBOR")
     link.hostSession.value = 2
     attached("A")
-    output("A", "екран")
-    assertEquals(TerminalCommand.Write(TerminalBytes.encodeText("екран")), commands.last())
+    // Само ASCII: друг знак и сам прекъсва командата.
+    output("A", "screen")
+    assertEquals(TerminalCommand.Write(TerminalBytes.encodeText("screen")), commands.last())
   }
 }
