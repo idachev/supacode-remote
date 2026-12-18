@@ -1,6 +1,7 @@
 // Мостът между xterm.js и приложението.
 //
 // Kotlin вика supa.init / write / resize / resizeFailed / reportGrid / scrollPages / scrollToBottom / clearHistory / wheel / copyText;
+// showImage / placeImage / dropImage (картинките в изхода, terminal-images.js);
 // selectStart / selectMove / selectEnd (от дългото натискане в Android), selectRange /
 // copySelection / clearSelection (от лентата за маркиране), tap (тап за линковете); страницата вика
 // SupaBridge.ready(), text(), copy(), selection(), selectionGone(), overscroll(), input(),
@@ -60,6 +61,8 @@
   function screenElement() {
     return term.element.querySelector('.xterm-screen');
   }
+
+  var images = new TerminalImages(term, screenElement);
 
   // ---- Шрифтът, при който cols колони влизат точно в ширината ----
   function screenWidth() {
@@ -233,6 +236,17 @@
     write: function (b64) {
       term.write(decode(b64));
     },
+    showImage: function (id, b64, cols, rows) {
+      images.show(id, { b64: b64, cols: cols, rows: rows });
+    },
+    placeImage: function (id, cols, rows) {
+      images.place(id, cols, rows);
+    },
+    /** В опашката след вече подадения изход: той може да е сменил клетките ѝ. */
+    dropImage: function (id) {
+      var image = images.get(id);
+      term.write('', function () { images.retire(id, image); });
+    },
     resize: function (cols, rows) {
       term.write('', function () {
         releasePan();
@@ -332,6 +346,7 @@
           lines.push(text);
         }
       }
+      lines = lines.map(TerminalImages.plainText);
       while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
       if (bridge.text) bridge.text(lines.join('\n'));
     },
@@ -445,7 +460,7 @@
   };
   /** „Копирай“: точно показаното, после маркираното се маха. */
   window.supa.copySelection = function () {
-    var text = term.getSelection();
+    var text = TerminalImages.plainText(term.getSelection());
     if (text && bridge.copy) bridge.copy(text);
     term.clearSelection();
   };
@@ -512,7 +527,7 @@
       var secondHalf = c.getWidth() === 0;
       if (!secondHalf) start = found.text.length;
       if (x === tapCol) found.index = start;
-      if (!secondHalf) found.text += c.getChars() || ' ';
+      if (!secondHalf) found.text += TerminalImages.cellText(c.getChars()) || ' ';
     }
   }
 

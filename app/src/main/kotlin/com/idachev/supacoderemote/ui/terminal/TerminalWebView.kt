@@ -452,5 +452,10 @@ private fun TerminalCommand.toJs(): String = when (this) {
   is TerminalCommand.Select -> "supa.selectRange(${start.col},${start.row},${end.col},${end.row})"
   TerminalCommand.CopySelection -> "supa.copySelection()"
   TerminalCommand.ClearSelection -> "supa.clearSelection()"
-  is TerminalCommand.Write -> "supa.write(${ProtocolCodec.json.encodeToString(String.serializer(), b64)})"
+  is TerminalCommand.Write -> "supa.write(${jsString(b64)})"
+  is TerminalCommand.ShowImage -> "supa.showImage($id,${jsString(png)},$cols,$rows)"
+  is TerminalCommand.PlaceImage -> "supa.placeImage($id,$cols,$rows)"
+  is TerminalCommand.DropImage -> "supa.dropImage($id)"
 }
+
+private fun jsString(value: String): String = ProtocolCodec.json.encodeToString(String.serializer(), value)

@@ -36,6 +36,6 @@ class SupacodeRemoteApp : Application() {
   /** Недостиг на памет: живите терминали се свиват до видимия (ДЗ20). */
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
-    if (TerminalPool.shrinksOnTrim(level)) container.terminalPool.shrinkToVisible()
+    if (TerminalPool.shrinksOnTrim(level)) container.terminalPool.trimMemory()
   }
 }

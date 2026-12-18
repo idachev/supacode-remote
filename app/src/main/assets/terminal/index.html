@@ -26,6 +26,8 @@
     /* Скролбарът на xterm би отнел ширина от колоните. */
     .xterm .xterm-viewport { scrollbar-width: none; }
     .xterm .xterm-viewport::-webkit-scrollbar { display: none; }
+    /* Картинките са върху клетките; докосването остава за терминала под тях. */
+    .terminal-images { position: absolute; left: 0; top: 0; pointer-events: none; }
     /* Маркирането е на xterm.js; системното маркиране на страницата би се сбъркало с него. */
     body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   </style>
@@ -33,6 +35,7 @@
 <body>
   <div id="frame"><div id="term"></div></div>
   <script src="xterm.js"></script>
+  <script src="terminal-images.js"></script>
   <script src="terminal.js"></script>
 </body>
 </html>

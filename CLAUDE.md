@@ -167,6 +167,15 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
 - Картинката минава само през `ImageDecoder` (Android 9+), който сам завърта по EXIF. Не добавяй
   `ExifInterface` отгоре: снимката би се завъртяла два пъти.
 - xterm.js е в `app/src/main/assets/terminal/` (5.5.0). Без CDN по време на работа.
+- **Картинки в изхода** (миниатюрите на Claude Code, kitty graphics с Unicode placeholders): `KittyFilter`
+  ги вади от `out` **преди** „Пауза“ и `HiddenOutput`, а клетките им стават невидим текст
+  (`KittyPlaceholders`: `U+00A0`, `U+E0001` и знаци без ширина за ред и колона; id-то е цветът). Данните
+  идват само веднъж, затова са в `TerminalImages` в пула, не в страницата. `terminal-images.js` ги рисува
+  наново при всеки `onRender`, без да помни места. Изтрита картинка стои, докато клетките ѝ са на екрана:
+  Claude Code трие старата в един `out`, а клетките на новата идват в следващия. Всеки нов път за текст
+  от страницата минава през `TerminalImages.plainText` / `cellText`, иначе невидимите знаци влизат в
+  копираното. Клетките и разборът им са на две места (Kotlin и JS) и се сменят заедно. Дизайн:
+  `docs/plans/2026-12-18-terminal-images-design.md`. Уеб app-ът още показва квадратчета.
 - Маркиране за копиране: дългото натискане се хваща в Android (`GestureDetector` в
   `TerminalWebView`), не в страницата — Chromium прекъсва докосването на страницата
   (touchcancel), щом сам познае дълго натискане, и плъзгането не стига до JS. Не слагай
@@ -242,7 +251,8 @@ Navigation 3. compileSdk и targetSdk са 36 (template-ът иска 37, но p
   `app/build.gradle.kts`), уеб файловете — всеки в свой процес със свой mock. Затова клас или файл
   не разчита на друг. Проверки с един и същ setup, които не си влияят, стоят в **един** тест, с
   име за общото поведение и със съобщение коя е паднала. Общото на тестовете е в пакета `testing`
-  (Kotlin) и в `web/test/helpers/`.
+  (Kotlin) и в `web/test/helpers/`. Страницата от `assets/terminal/` се тества в истински Chrome от
+  `web/test/android-terminal.e2e.test.mjs`.
 - Локален mock на relay + Mac: `cd tools && npm install && node mock-host.mjs` (входът; частите са в
   `tools/mock-*.mjs` по отговорност)
   (порт 8787, ключ `test-key`). Ключът за връзка от emulator-а е

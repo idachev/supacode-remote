@@ -40,6 +40,13 @@ data class TerminalSessionState(
   val pausedBytes: Long? = null,
 )
 
+/** Какво държи страницата от една картинка; без PNG-то, за да не остава в паметта извън тавана на [TerminalImages]. */
+private data class PageImage(val version: Long, val cols: Int, val rows: Int) {
+  companion object {
+    fun of(stored: TerminalImages.Stored) = PageImage(stored.version, stored.image.cols, stored.image.rows)
+  }
+}
+
 /**
  * Живият терминал на един таб (ДЗ17, ДЗ18): attach-ът му, потокът към страницата с xterm.js,
  * маркираното и „Пауза“. Живее в [TerminalPool], не в екрана, затова връщането към таба е без
@@ -54,6 +61,7 @@ class TerminalSession internal constructor(
   private val link: HostLink,
   val contentId: String,
   private val notices: Notices,
+  private val images: TerminalImages,
   parentScope: CoroutineScope,
   pauseCapBytes: Long,
   hiddenCapBytes: Long,
@@ -129,6 +137,10 @@ class TerminalSession internal constructor(
   private val pause = OutputPause(pauseCapBytes)
   private val hidden = HiddenOutput(hiddenCapBytes)
   private var pauseTicker: Job? = null
+  private val kitty = KittyFilter()
+
+  /** Картинките, които страницата държи; [showNewImages] и [dropOldImages] ги изравняват с [images]. */
+  private var pageImages: Map<Long, PageImage> = emptyMap()
 
   init {
     scope.launch { link.messages.collect(::onMessage) }
@@ -151,6 +163,8 @@ class TerminalSession internal constructor(
     pause.end()
     stopPauseTicker()
     update { it.copy(selection = null) }
+    pageImages = emptyMap()
+    showNewImages()
     // Скрит таб (страницата се е заредила след излизане от екрана): attach-ът тръгва при
     // показване — оттук при неизвестни caps или стар Mac би бил без keep и би спрял видимия.
     if (visible && link.hostSession.value != null) attach() else markNeedsAttach()
@@ -160,6 +174,7 @@ class TerminalSession internal constructor(
   internal fun show() {
     visible = true
     if (!webReady) return
+    showNewImages()
     if (needsAttach || hidden.overflowed) {
       // Без сесия с host-а attach-ът тръгва с нея ([onHostSession]).
       if (link.hostSession.value != null) attach()
@@ -172,6 +187,7 @@ class TerminalSession internal constructor(
         else -> Unit
       }
     }
+    dropOldImages()
   }
 
   internal fun hide() {
@@ -201,6 +217,7 @@ class TerminalSession internal constructor(
     needsAttach = true
     attachId = null
     hidden.clear()
+    kitty.reset()
     update { it.copy(phase = AttachPhase.Waiting) }
   }
 
@@ -245,18 +262,56 @@ class TerminalSession internal constructor(
     endPause(OutputPause.EndReason.Reattach)
     attachId = null
     limitRetried = false
+    kitty.reset()
     // Init чисти терминала, а с него и маркираното.
     update { it.copy(phase = AttachPhase.Attached(message.cols, message.rows), selection = null) }
     command(TerminalCommand.Init(message.cols, message.rows))
+    dropOldImages()
   }
 
   private fun onOutput(message: Output) {
-    if (visible) {
-      showOutput(message.b64)
-    } else if (!needsAttach) {
-      // Над тавана буферът е изхвърлен; при показване екранът идва с нов attach.
-      hidden.offer(message.b64)
-    }
+    if (!visible && needsAttach) return
+    // Преди „Пауза“ и скрития изход: картинките не бива да пълнят таваните им.
+    val filtered = kitty.accept(message.b64)
+    filtered.events.forEach { images.accept(contentId, it) }
+    if (filtered.events.isNotEmpty()) showNewImages()
+    // Над тавана скритият изход е изхвърлен; при показване екранът идва с нов attach.
+    filtered.b64?.let { if (visible) showOutput(it) else hidden.offer(it) }
+    if (filtered.events.isNotEmpty()) dropOldImages()
+  }
+
+  /** При „Пауза“ екранът е старият, затова и картинките му остават до края ѝ. */
+  private val drawsImages: Boolean get() = visible && webReady && !pause.paused
+
+  /** Преди изхода с клетките им. */
+  private fun showNewImages() {
+    if (!drawsImages) return
+    val wanted = images.of(contentId)
+    wanted.forEach { (id, stored) -> showImage(stored, pageImages[id]) }
+    pageImages = pageImages + wanted.mapValues { (_, stored) -> PageImage.of(stored) }
+  }
+
+  private fun showImage(stored: TerminalImages.Stored, held: PageImage?) {
+    if (held == PageImage.of(stored)) return
+    val image = stored.image
+    command(
+      if (held?.version == stored.version) {
+        TerminalCommand.PlaceImage(image.id, image.cols, image.rows)
+      } else {
+        TerminalCommand.ShowImage(image.id, image.png, image.cols, image.rows)
+      },
+    )
+  }
+
+  /**
+   * След изхода, който сменя клетките им. Ако той още не е дошъл, страницата ги показва, докато клетките им са на
+   * екрана: при пречертаване Claude Code първо трие картинката и чак после праща същата с ново id.
+   */
+  private fun dropOldImages() {
+    if (!drawsImages) return
+    val old = pageImages.keys - images.of(contentId).keys
+    old.forEach { command(TerminalCommand.DropImage(it)) }
+    pageImages = pageImages - old
   }
 
   private fun onSizeChanged(message: SizeChanged) {
@@ -271,6 +326,7 @@ class TerminalSession internal constructor(
 
   private fun onDetached(message: Detached) {
     attachId = null
+    kitty.reset()
     update { it.copy(phase = AttachPhase.Detached(message.reason?.ifBlank { null } ?: "сесията е спряла")) }
     if (!visible) events.detachedWhileHidden(this)
   }
@@ -355,7 +411,10 @@ class TerminalSession internal constructor(
       command(TerminalCommand.ClearSelection)
     }
     stopPauseTicker()
-    pause.end().forEach { command(TerminalCommand.Write(it)) }
+    val held = pause.end()
+    showNewImages()
+    held.forEach { command(TerminalCommand.Write(it)) }
+    dropOldImages()
   }
 
   private fun stopPauseTicker() {

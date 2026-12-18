@@ -7,6 +7,15 @@ sealed interface TerminalCommand {
 
   data class Write(val b64: String) : TerminalCommand
 
+  /** Картинката [id] за клетките ѝ в терминала: [png] е base64, вписва се в [cols] × [rows] клетки. */
+  data class ShowImage(val id: Long, val png: String, val cols: Int, val rows: Int) : TerminalCommand
+
+  /** Само новото място на картинката [id], без данните ѝ: те може да са мегабайти. */
+  data class PlaceImage(val id: Long, val cols: Int, val rows: Int) : TerminalCommand
+
+  /** Програмата изтри картинката [id]. */
+  data class DropImage(val id: Long) : TerminalCommand
+
   data class Resize(val cols: Int, val rows: Int) : TerminalCommand
 
   /**

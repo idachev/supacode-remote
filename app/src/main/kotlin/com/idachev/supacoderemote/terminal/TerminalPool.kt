@@ -32,6 +32,8 @@ class TerminalPool(
   private val limit: Int = LIMIT,
   private val pauseCapBytes: Long = OutputPause.CAP_BYTES,
   private val hiddenCapBytes: Long = HiddenOutput.DEFAULT_CAP_BYTES,
+  /** Картинките на терминалите; живеят и след пуснат таб, за да ги има при връщане към него. */
+  private val images: TerminalImages = TerminalImages(),
   /** Всяка нова стойност след първата (друг Mac, нов ключ) изчиства пула. */
   resets: Flow<Any?> = emptyFlow(),
   private val log: (String) -> Unit = {},
@@ -65,6 +67,7 @@ class TerminalPool(
 
     override fun detachedWhileHidden(session: TerminalSession) {
       release(session, detach = false)
+      images.forget(session.contentId)
     }
   }
 
@@ -92,7 +95,7 @@ class TerminalPool(
    */
   fun open(contentId: String, owner: Any): TerminalSession {
     val session = entries.firstOrNull { it.contentId == contentId }
-      ?: TerminalSession(link, contentId, notices, scope, pauseCapBytes, hiddenCapBytes, events)
+      ?: TerminalSession(link, contentId, notices, images, scope, pauseCapBytes, hiddenCapBytes, events)
     entries.remove(session)
     entries.add(0, session)
     session.owner = owner
@@ -124,6 +127,13 @@ class TerminalPool(
    */
   fun forget(contentId: String) {
     entries.firstOrNull { it.contentId == contentId }?.let { release(it, detach = false) }
+    images.forget(contentId)
+  }
+
+  /** Недостиг на памет: остават само видимият терминал и неговите картинки. */
+  fun trimMemory() {
+    shrinkToVisible()
+    images.retainOnly(entries.mapTo(HashSet()) { it.contentId })
   }
 
   /** Недостиг на памет или дълго във фон (ДЗ20): остава само видимият. */
@@ -162,6 +172,7 @@ class TerminalPool(
   /** Друг Mac или нов ключ (ДЗ13): нито един терминал не е от новия. */
   fun clear() {
     entries.toList().forEach { release(it) }
+    images.clear()
   }
 
   /**
@@ -173,14 +184,20 @@ class TerminalPool(
   private fun onList(list: ListReply) {
     if (link.hostSession.value == null) return
     val alive = liveContentIds(list)
-    for (session in entries.toList()) {
-      if (session.visible || session.contentId in alive) {
-        listMisses.remove(session.contentId)
+    val sessions = entries.associateBy { it.contentId }
+    // И пуснатите табове, чиито картинки още се пазят.
+    for (contentId in sessions.keys + images.contentIds()) {
+      if (sessions[contentId]?.visible == true || contentId in alive) {
+        listMisses.remove(contentId)
         continue
       }
-      val misses = (listMisses[session.contentId] ?: 0) + 1
-      listMisses[session.contentId] = misses
-      if (misses >= LIST_MISSES_TO_RELEASE) release(session)
+      val misses = (listMisses[contentId] ?: 0) + 1
+      listMisses[contentId] = misses
+      if (misses >= LIST_MISSES_TO_RELEASE) {
+        sessions[contentId]?.let { release(it) }
+        images.forget(contentId)
+        listMisses.remove(contentId)
+      }
     }
   }
 
