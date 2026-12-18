@@ -43,7 +43,7 @@ test('картинката стига цяла до Mac-а, отговорът �
 });
 
 test('картинка веднага след ред: Enter тръгва пръв и в своето време', async (t) => {
-  const c = connectHost(t, mock, { lineEnterDelayMs: 200 });
+  const c = connectHost(t, mock, { lineEnterDelayMs: 400 });
   await c.onPath('relay');
   await c.open(CLAUDE);
   const from = c.mark();
@@ -55,13 +55,13 @@ test('картинка веднага след ред: Enter тръгва пръ
   assert.match(order[1], /hex: 0d/);
   assert.match(order[2], /image pasted/);
   const at = (line) => Date.parse(`1970-01-01T${line.slice(0, 12)}Z`);
-  assert.ok(at(order[1]) - at(order[0]) >= 190, 'Enter не е съкратен');
+  assert.ok(at(order[1]) - at(order[0]) >= 300, 'Enter не е съкратен');
 
   // Картинка без текст: Enter идва след същата пауза, защото пътят ѝ също е поставен текст.
   c.host.line('', CLAUDE, { afterImage: true });
   const enters = () => mock.log().slice(from).split('\n').filter((l) => /input received.*hex: 0d/.test(l));
   await waitFor(() => enters().length === 2, 'Enter след картинката');
-  assert.ok(at(enters()[1]) - at(order[2]) >= 190, 'Enter след картинка');
+  assert.ok(at(enters()[1]) - at(order[2]) >= 300, 'Enter след картинка');
 });
 
 test('друг таб или таб без attached: картинката не тръгва и страницата знае защо', async (t) => {

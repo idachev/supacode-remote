@@ -83,7 +83,8 @@ class ImageComposer(
       // Вече изчакваната от „Прати“ остава SENDING.
       updateDraft(id) { it.copy(jpeg = image.jpeg, status = if (it.status == ImageDraft.Status.PREPARING) ImageDraft.Status.READY else it.status) }
     } else if (_state.value.drafts.any { it.id == id }) {
-      removeDraft(id)
+      // Остава, докато не бъде махната: иначе редът би тръгнал без нея.
+      updateDraft(id) { it.copy(status = ImageDraft.Status.FAILED, message = UNREADABLE) }
       notify(UNREADABLE)
     }
     return image
@@ -117,7 +118,7 @@ class ImageComposer(
 
   private suspend fun sendDraft(id: Int): Boolean {
     step()
-    // Нечетима картинка вече е махната със съобщение; редът спира, защото може да е за нея.
+    // Нечетима: причината вече е при миниатюрата.
     val image = prepared[id]?.await() ?: return false
     updateDraft(id) { it.copy(status = ImageDraft.Status.SENDING, message = null) }
     val outcome = paste(image)

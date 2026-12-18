@@ -83,10 +83,15 @@ function thumbnail(draft) {
 
 const refusal = () => imageRefusal(ui.state?.caps, currentTab()?.tab);
 
-/** Clip с текст (напр. клетки от таблица носят и картинка) остава текст. */
+/** Текстът в clip-а е само имената на файловете: така Finder копира файл. */
+function isFileNames(text, files) {
+  return text.split(/[\r\n]+/).every((line) => !line || files.some((file) => file.name === line));
+}
+
+/** Clip с друг текст (напр. клетки от таблица носят и картинка) остава текст. */
 function onPaste(e) {
   const images = [...e.clipboardData.files].filter((file) => file.type.startsWith('image/'));
-  if (!images.length || e.clipboardData.getData('text/plain')) return;
+  if (!images.length || !isFileNames(e.clipboardData.getData('text/plain'), images)) return;
   e.preventDefault();
   e.stopPropagation();
   // Фокусът може да е и на бутон: при отворено поле веднага тръгва само поставеното в терминала.

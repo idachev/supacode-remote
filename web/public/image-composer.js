@@ -75,7 +75,9 @@ export class ImageComposer {
       this.changed();
     } catch {
       if (!this.drafts.includes(draft)) return;
-      this.removeDraft(draft.id);
+      // Остава, докато не бъде махната: иначе редът би тръгнал без нея.
+      Object.assign(draft, { status: 'failed', message: IMAGE_UNREADABLE });
+      this.changed();
       this.notify(IMAGE_UNREADABLE);
     }
   }
@@ -106,8 +108,8 @@ export class ImageComposer {
     this.#step();
     const link = this.#link;
     await draft.prepared;
-    // Махната от потребителя или нечетима: нечетимата спира реда, защото той може да е за нея.
-    if (!this.drafts.includes(draft)) return draft.b64 != null;
+    // Нечетима: причината вече е при миниатюрата.
+    if (draft.b64 == null) return false;
     Object.assign(draft, { status: 'sending', message: null });
     this.changed();
     const error = await this.#deliver(draft.b64, contentId, link);

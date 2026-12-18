@@ -109,7 +109,7 @@ class ImageComposerTest {
   }
 
   @Test
-  fun `„Прати“ изчаква смаляването, а нечетима картинка спира реда`() = runTest {
+  fun `„Прати“ изчаква смаляването, а нечетима картинка остава и спира реда, докато не бъде махната`() = runTest {
     val ready = CompletableDeferred<ReducedImage?>()
     val slow = composer { ready.await() }
     slow.addDrafts(sources("a"))
@@ -129,8 +129,13 @@ class ImageComposerTest {
     bad.complete(null)
     runCurrent()
     assertEquals(listOf(ImageComposer.UNREADABLE), shown)
-    assertEquals(ImagesState(), unreadable.state.value)
-    assertEquals(1, lines)
+    assertEquals(listOf(null to Status.FAILED), unreadable.drafts())
+    sendField(unreadable)
+    assertEquals("редът не тръгва без нея", 1, lines)
+    assertEquals(ImageComposer.UNREADABLE, unreadable.state.value.drafts.single().message)
+    unreadable.removeDraft(unreadable.state.value.drafts.single().id)
+    sendField(unreadable)
+    assertEquals(2, lines)
   }
 
   @Test

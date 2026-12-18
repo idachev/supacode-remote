@@ -213,7 +213,14 @@ e2e('paste в терминала тръгва веднага и без Enter, а
   await thumbnails().locator('button').click();
   await focusTerminal();
 
-  // Clip с текст и картинка (напр. от таблица) е текст.
+  // Файл, копиран във Finder, носи и името си като текст.
+  from = mock.log().length;
+  await paste(png, 'image.png');
+  await firstPasted(from);
+  await buttonIdle();
+  assert.deepEqual(arrived(from), ['картинка']);
+
+  // Clip с друг текст и картинка (напр. от таблица) е текст.
   from = mock.log().length;
   await paste(png, 'само текст');
   await waitFor(() => inputsSince(from, CLAUDE).length, 'текстът в терминала');

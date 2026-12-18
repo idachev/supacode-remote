@@ -117,15 +117,20 @@ test('картинка, чакаща зад полето, не тръгва сл
   assert.equal(composer.busy, false);
 });
 
-test('нечетим файл излиза от полето със съобщение и спира реда, който го е чакал', async () => {
+test('нечетим файл остава в полето с причината и спира реда, докато не бъде махнат', async () => {
   let fail;
-  const { composer, sent, shown } = compose({ reduce: () => new Promise((_, reject) => { fail = reject; }) });
+  const { composer, sent, shown, statuses } = compose({ reduce: () => new Promise((_, reject) => { fail = reject; }) });
   composer.addDrafts(['a']);
   const done = composer.sendDrafts('c1');
   await settled();
   fail(new Error('decode'));
   assert.equal(await done, false);
-  assert.deepEqual([sent, shown, composer.drafts], [[], [IMAGE_UNREADABLE], []]);
+  assert.deepEqual([sent, shown, statuses()], [[], [IMAGE_UNREADABLE], ['null failed']]);
+  // Ново „Enter“ не бива да прати реда без нея.
+  assert.equal(await composer.sendDrafts('c1'), false);
+  assert.equal(composer.drafts[0].message, IMAGE_UNREADABLE);
+  composer.removeDraft(composer.drafts[0].id);
+  assert.equal(await composer.sendDrafts('c1'), true);
 });
 
 test('картинките се смаляват една по една: голяма снимка заема десетки MB', async () => {
